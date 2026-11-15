@@ -1,0 +1,264 @@
+{% extends "base.html" %}
+{% block titre %}Outil | Anomalies de couverture{% endblock %}
+{% block tete %}
+<link rel="stylesheet" href="/static/vendor/maplibre-gl.css">
+<link rel="stylesheet" href="{{ v('style.css') }}">
+{% endblock %}
+{% block classe %}app{% if not connecte %} public{% endif %}{% endblock %}
+{% block corps %}
+<main class="corps">
+  <nav class="outils" aria-label="Outils de sélection">
+    <button class="outil actif" data-outil="main" title="Se déplacer (H)" aria-label="Se déplacer">
+      <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg>
+    </button>
+    <button class="outil" data-outil="rectangle" title="Sélection rectangle (R)" aria-label="Sélection rectangle">
+      <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" stroke-dasharray="3 2"/></svg>
+    </button>
+    <button class="outil" data-outil="lasso" title="Lasso à main levée (L)" aria-label="Lasso">
+      <svg viewBox="0 0 24 24"><path d="M6 15c-3-3-1-9 7-9s9 6 5 8-8 1-9 3 1 4 2 4" stroke-dasharray="3 2"/><circle cx="11" cy="21" r="1"/></svg>
+    </button>
+    <button class="outil" data-outil="polygone" title="Polygone point par point (P)" aria-label="Polygone">
+      <svg viewBox="0 0 24 24"><path d="M5 18L4 8l8-4 8 6-3 9z" stroke-dasharray="3 2"/><circle cx="5" cy="18" r="1.6"/><circle cx="4" cy="8" r="1.6"/><circle cx="12" cy="4" r="1.6"/><circle cx="20" cy="10" r="1.6"/><circle cx="17" cy="19" r="1.6"/></svg>
+    </button>
+    <span class="sep"></span>
+    <button class="outil" data-action="tout" title="Tout le fichier" aria-label="Tout le fichier">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+    </button>
+    <button class="outil" data-action="effacer" title="Effacer la sélection (Échap)" aria-label="Effacer la sélection">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </nav>
+
+  <section class="carte-zone">
+    <div id="carte"></div>
+    <div class="consigne" id="consigne" hidden></div>
+
+    <div class="couches" id="couches">
+      <div class="couches-tete">
+        <span class="couches-titre">Fond de carte (IGN)</span>
+        <button class="couches-replier" id="couches-replier" type="button" aria-expanded="true" aria-controls="couches-corps" title="Replier ou déplier les couches et la légende">
+          <span class="lib-replier">Couches</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>
+        </button>
+      </div>
+      <div class="segment" id="fond">
+        <button data-fond="plan" class="actif">Plan</button>
+        <button data-fond="ortho">Photo</button>
+        <button data-fond="relief">Relief</button>
+        <button data-fond="aucun">Aucun</button>
+      </div>
+      <div class="champ-photo" id="ligne-millesime" hidden>
+        <label for="sel-millesime">Date de la photo aérienne</label>
+        <select id="sel-millesime" title="Année de la photo aérienne affichée en fond"></select>
+        <p class="photo-note" id="photo-note"></p>
+      </div>
+      <div class="couches-corps" id="couches-corps">
+      <label class="coche"><input type="checkbox" id="c-couverture" checked> Couverture déclarée</label>
+      <div class="niveaux" id="niveaux" title="Afficher séparément chaque niveau de couverture">
+        <label><input type="checkbox" data-niveau="3" checked><i style="background:#206068"></i>Très bonne</label>
+        <label><input type="checkbox" data-niveau="2" checked><i style="background:#68a09c"></i>Bonne</label>
+        <label><input type="checkbox" data-niveau="1" checked><i style="background:#bed9d3"></i>Limitée</label>
+        <label><input type="checkbox" data-niveau="0" checked><i style="background:#d6d0c4"></i>Aucune</label>
+      </div>
+      <label class="coche"><input type="checkbox" id="c-mailles" checked> Maillage</label>
+      <label class="coche"><input type="checkbox" id="c-anomalies" checked> Mailles suspectes</label>
+      <label class="coche"><input type="checkbox" id="c-objets" checked> Objets d'anomalie</label>
+      <div class="legende">
+        <div class="leg-ligne"><span>Score</span><b class="rampe"></b></div>
+        <div class="leg-ech"><span id="leg-seuil">0,90</span><span>1,00</span></div>
+        <div class="leg-ligne"><span>Explicable</span><b class="rampe vert"></b></div>
+      </div>
+      </div>
+    </div>
+
+    <div class="bandeau-dates" id="bandeau-dates" hidden>
+      <span>Carte <b id="bd-carte">?</b></span>
+      <span id="bd-photo-l" hidden>Photo <b id="bd-photo">?</b></span>
+    </div>
+    <div class="etat" id="etat-carte"></div>
+
+    <div class="chargement" id="chargement" hidden><span class="rond"></span><span id="chargement-msg">Ouverture de la carte</span></div>
+    <div class="accueil-outil" id="accueil" hidden>
+      <h1>Aucune carte sur ce serveur</h1>
+      <p>Importez une carte publiée par l'Arcep sur <a href="https://data.arcep.fr/mobile/couvertures_theoriques/" target="_blank" rel="noopener">data.arcep.fr</a>, ou déposez un fichier .gpkg.</p>
+      <button class="btn plein" id="btn-ouvrir-2">Ajouter une carte</button>
+    </div>
+    <button class="replier" id="replier" title="Replier le volet" aria-label="Replier le volet"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+    <div class="depot" id="depot" hidden><div>Déposer le fichier .gpkg</div></div>
+  </section>
+
+  <aside class="volet">
+    <div class="volet-tete">
+      <div class="fichier" id="fichier-actif">Aucune carte ouverte</div>
+      <button class="btn petit bascule-aide" id="btn-aide" type="button" aria-pressed="false" title="Afficher ou masquer les explications sous chaque réglage">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg><span class="lib-aide">Aide</span>
+      </button>
+      <button class="btn petit" id="btn-ouvrir">Changer</button>
+      <div class="menu" id="menu-export">
+        <button class="btn petit" id="btn-export" disabled>Exporter</button>
+        <div class="menu-liste" hidden>
+          <a id="export-xlsx" href="#">Anomalies en Excel (.xlsx)</a>
+          <a id="export-gpkg" href="#">Mailles en GeoPackage (QGIS)</a>
+          <a id="export-csv" href="#">Tableau CSV trié par score</a>
+          <a class="export-rapport" href="#" data-n="30" data-format="latex">Rapport LaTeX, 30 anomalies (.zip)</a>
+          <a class="export-rapport" href="#" data-n="100" data-format="latex">Rapport LaTeX, 100 anomalies (.zip)</a>
+          <a class="export-rapport" href="#" data-n="30" data-format="pdf">Rapport PDF compilé, 30 anomalies</a>
+        </div>
+      </div>
+    </div>
+    <div class="onglets" role="tablist">
+      <button role="tab" class="onglet actif" data-onglet="analyse">Analyse</button>
+      <button role="tab" class="onglet" data-onglet="score">Score</button>
+      <button role="tab" class="onglet" data-onglet="anomalies">Anomalies <span class="compte" id="compte-anomalies"></span></button>
+      <button role="tab" class="onglet" data-onglet="detail">Détail</button>
+    </div>
+
+    <div class="page-volet" data-page="analyse">
+      <div class="bloc" id="bloc-fichier"><h2>Carte</h2><p class="vide">Aucune carte ouverte.</p></div>
+      <div class="bloc" id="bloc-national" hidden>
+        <h2>France entière : taille des mailles et durées</h2>
+        <div id="nat-contenu"><p class="discret">Lecture des tailles déjà calculées…</p></div>
+      </div>
+      <div class="bloc">
+        <h2>Zone à analyser</h2>
+        <p id="selection-texte" class="discret">Toute la carte. Pour une région, dessinez un rectangle, un lasso ou un polygone avec les outils à gauche de la carte.</p>
+        <label class="coche"><input type="checkbox" id="sans-limite"> Lever la limite de taille</label>
+        <p class="aide">Pour analyser d'un coup une très grande sélection. Le calcul peut durer longtemps et échouer si la mémoire du serveur ne suffit pas ; l'outil redémarre alors tout seul. La France entière, elle, est calculée une fois pour toutes sur le serveur, tuile par tuile, et s'ouvre comme une carte préparée.</p>
+      </div>
+      <div class="bloc">
+        <h2>Maillage <a class="lien-code" href="/maillage" target="_blank">pourquoi</a></h2>
+        <div class="champ">
+          <label>Forme des mailles</label>
+          <div class="segment" id="forme">
+            <button data-forme="hexagone" class="actif">Hexagones</button>
+            <button data-forme="carre">Carrés</button>
+          </div>
+          <p class="aide" id="forme-aide">Six voisines à égale distance : c'est la forme retenue par défaut.</p>
+        </div>
+        <div class="champ">
+          <label for="pas">Largeur des mailles</label>
+          <div class="ligne-champ">
+            <input id="pas" type="number" min="100" max="20000" step="50" value="500"> <span class="unite">m</span>
+            <button class="lien-bouton" id="pas-defaut" type="button" hidden title="Remettre la largeur conseillée">Revenir à 500 m (conseillé)</button>
+          </div>
+          <div class="schema-maille" aria-hidden="true">
+            <!-- Hexagone régulier à côté plat : hauteur 80 (côté plat à côté plat), largeur 80 x 2/√3 = 92,4 (pointe à pointe). -->
+            <svg viewBox="0 0 96.4 84"><polygon points="25.1,2 71.3,2 94.4,42 71.3,82 25.1,82 2,42"/><line x1="48.2" y1="2" x2="48.2" y2="82" class="cote"/><line x1="2" y1="42" x2="94.4" y2="42" class="pointe"/></svg>
+          </div>
+          <p class="aide garder" id="pas-aide">500 m d'un côté plat à l'autre (trait plein), 577 m d'une pointe à l'autre (pointillé), 21,7 ha par maille. Même taille quelle que soit la zone analysée, de la commune à la France entière.</p>
+          <p class="estimation" id="pas-temps" hidden></p>
+        </div>
+      </div>
+      <div class="bloc">
+        <h2>Seuils</h2>
+        <div class="champ">
+          <label for="seuil">Score à partir duquel une maille est suspecte <output id="seuil-val">0,90</output></label>
+          <input id="seuil" type="range" min="0.5" max="0.99" step="0.01" value="0.9">
+          <p class="aide">Change seulement l'affichage, sans recalcul.</p>
+        </div>
+        <label class="coche"><input type="checkbox" id="regler"> Régler les seuils type par type</label>
+        <div id="reglages" hidden></div>
+        <label class="coche"><input type="checkbox" id="exterieur" checked> Ignorer la mer et l'extérieur de la zone</label>
+        <label class="coche" id="ligne-controle"><input type="checkbox" id="controle"> Contrôle par défauts injectés <span class="discret">(double le temps)</span></label>
+        <p class="aide garder" id="etat-reglages"></p>
+        <p class="estimation" id="estimation" hidden></p>
+        <button class="btn plein large" id="btn-analyser" disabled>Lancer l'analyse</button>
+      </div>
+      <div class="bloc" id="bloc-progression" hidden>
+        <h2>Calcul en cours</h2>
+        <div class="prog"><div class="prog-barre" id="prog-barre"></div></div>
+        <div class="prog-ligne"><span id="prog-msg"></span><span id="prog-temps"></span></div>
+        <ol class="etapes" id="prog-etapes"></ol>
+        <button class="btn" id="btn-arreter" hidden>Arrêter ce calcul</button>
+      </div>
+      {% if connecte %}
+      <div class="bloc" id="bloc-serveur">
+        <h2>Calculs sur le serveur <span class="discret">équipe</span></h2>
+        <div id="srv-contenu" class="srv-contenu">Chargement…</div>
+        <div class="srv-actions">
+          <button class="btn" id="srv-tout-arreter">Tout arrêter</button>
+          <button class="btn" id="srv-redemarrer" title="Si un calcul ne s'arrête pas : relance l'application (les analyses ouvertes sont oubliées)">Forcer le redémarrage</button>
+        </div>
+      </div>
+      {% endif %}
+      <div class="bloc" id="bloc-resume" hidden></div>
+    </div>
+
+    <div class="page-volet" data-page="score" hidden>
+      <div class="bloc bloc-aide">
+        <h2>Comment le score est construit <a class="lien-code" href="/detecteurs" target="_blank">explication</a></h2>
+        <p class="aide">Chaque critère pèse dans le score selon son poids : à 0 il est ignoré, à 2 il compte double. Les trois détecteurs sont ensuite moyennés selon leurs poids. Changer un poids ne refait pas les critères : le nouveau score est prêt en quelques secondes.</p>
+      </div>
+      <div class="bloc">
+        <h2>Poids des critères</h2>
+        <div id="poids-criteres"></div>
+      </div>
+      <div class="bloc">
+        <h2>Poids des détecteurs</h2>
+        <div id="poids-modeles"></div>
+      </div>
+      <div class="bloc">
+        <h2>Explication par le terrain <a class="lien-code" href="/anomalies#explicables" target="_blank">principe</a></h2>
+        <p class="aide garder" id="ctx-etat">Le bâti (BD TOPO) et le relief (RGE ALTI) de l'IGN permettent de repérer les anomalies qui ont une cause plausible sur le terrain.</p>
+        <button class="btn" id="btn-contexte" type="button">Analyser le bâti et le relief</button>
+        <div id="regles"></div>
+        <label class="coche"><input type="checkbox" id="masquer-expl"> Masquer les anomalies explicables</label>
+        <label class="coche"><input type="checkbox" id="clignoter" checked> Faire clignoter les anomalies sans explication</label>
+      </div>
+      <div class="bloc">
+        <button class="btn plein large" id="btn-rescorer" type="button" disabled>Recalculer le score</button>
+        <button class="btn petit" id="btn-poids-defaut" type="button">Revenir aux poids par défaut</button>
+      </div>
+      <div class="bloc">
+        <h2>Ce que contient la zone</h2>
+        <div id="parts"><p class="vide">Lancez une analyse.</p></div>
+      </div>
+    </div>
+
+    <div class="page-volet" data-page="anomalies" hidden>
+      <div class="filtres">
+        <div class="segment" id="mode-liste">
+          <button data-mode="mailles" class="actif">Mailles suspectes</button>
+          <button data-mode="objets">Objets d'anomalie</button>
+        </div>
+        <select id="filtre-type"><option value="">Tous les types</option></select>
+        <label class="coche"><input type="checkbox" id="seules"> Seules les anomalies sur la carte</label>
+      </div>
+      <form class="aller-maille" id="aller-maille">
+        <label for="num-maille">Aller à la maille n°</label>
+        <input id="num-maille" type="number" min="0" step="1" inputmode="numeric" placeholder="7833">
+        <button class="btn petit" type="submit">Afficher</button>
+      </form>
+      <p class="discret" id="anom-info">Ouvrez une carte pour voir les zones suspectes.</p>
+      <ol class="liste" id="liste-anomalies"></ol>
+    </div>
+
+    <div class="page-volet" data-page="detail" hidden>
+      <p class="discret vide-detail" id="detail-vide">Cliquez sur une maille de la carte ou sur une ligne de la liste.</p>
+      <div id="detail" hidden></div>
+    </div>
+  </aside>
+</main>
+
+<dialog id="dlg-ouvrir">
+  <form method="dialog" class="dlg">
+    <div class="dlg-tete">
+      <h2>Choisir une carte de couverture</h2>
+      <button class="fermer" value="annuler" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div id="liste-fichiers"><p class="discret">Recherche…</p></div>
+    <div class="dlg-ajout">
+      <h3>Importer depuis data.arcep.fr</h3>
+      <p class="discret">Collez le lien d'un fichier de la page <a href="https://data.arcep.fr/mobile/couvertures_theoriques/" target="_blank" rel="noopener">couvertures théoriques</a> (clic droit sur le fichier, copier le lien). Le serveur le télécharge lui-même : rien ne passe par votre ordinateur.</p>
+      <div class="ligne-champ"><input id="url-arcep" type="url" placeholder="https://data.arcep.fr/mobile/couvertures_theoriques/…/…_4G_data.gpkg.7z"><button class="btn" id="btn-arcep" type="button">Importer</button></div>
+    </div>
+    <div class="dlg-pied">
+      <label class="btn">Déposer un fichier .gpkg…<input type="file" id="choix-fichier" accept=".gpkg" hidden></label>
+      <span class="discret" id="envoi-etat"></span>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+{% block scripts %}
+<script src="/static/vendor/maplibre-gl.js"></script>
+<script src="{{ v('app.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block titre %}{{ page.titre }} | Anomalies de couverture{% endblock %}
+{% block tete %}<link rel="stylesheet" href="/static/vendor/katex/katex.min.css">{% endblock %}
+{% block classe %}lecture{% endblock %}
+{% block corps %}
+<main class="page">
+  <div class="tete-page">
+    <h1>{{ page.titre }}</h1>
+    {% if page.intro|trim %}<div class="intro">{{ page.intro|safe }}</div>{% endif %}
+  </div>
+  <div class="onglets-page" role="tablist">
+    {% for o in page.onglets %}<a role="tab" href="#{{ o.id }}" data-onglet="{{ o.id }}">{{ o.titre }}</a>{% endfor %}
+  </div>
+  <article class="texte">
+    {% for o in page.onglets %}
+    <section class="panneau" id="p-{{ o.id }}" data-panneau="{{ o.id }}" hidden>
+      <h2>{{ o.titre }}</h2>
+      {{ o.html|safe }}
+      <nav class="suite">
+        {% if not loop.first %}<a href="#{{ page.onglets[loop.index0 - 1].id }}">Précédent : {{ page.onglets[loop.index0 - 1].titre }}</a>{% else %}<span></span>{% endif %}
+        {% if not loop.last %}<a href="#{{ page.onglets[loop.index0 + 1].id }}">Suivant : {{ page.onglets[loop.index0 + 1].titre }}</a>{% endif %}
+      </nav>
+    </section>
+    {% endfor %}
+    {% if page.references %}
+    <details class="refs"><summary>Références citées sur cette page</summary>{{ page.references|safe }}</details>
+    {% endif %}
+  </article>
+</main>
+<footer class="pied">Projet commande entreprise n° 81, IMT Atlantique, pour l'Arcep. Données de couverture : Arcep (licence ouverte). Fonds de carte : IGN Géoplateforme.</footer>
+{% endblock %}
+{% block scripts %}
+<script src="/static/vendor/katex/katex.min.js"></script>
+<script src="{{ v('page.js') }}"></script>
+{% endblock %}

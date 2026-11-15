@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block titre %}Références | Anomalies de couverture{% endblock %}
+{% block classe %}lecture{% endblock %}
+{% block corps %}
+<main class="page">
+  <div class="tete-page">
+    <h1>Références</h1>
+    <div class="intro"><p>Toutes les sources citées dans le dossier et sur ces pages. Les articles scientifiques sont accessibles par leur DOI ou par les bibliothèques de l'école ; les données et documents de l'Arcep sont en accès libre.</p></div>
+  </div>
+  <article class="texte biblio">{{ refs|safe }}</article>
+</main>
+<footer class="pied">Projet commande entreprise n° 81, IMT Atlantique, pour l'Arcep.</footer>
+{% endblock %}

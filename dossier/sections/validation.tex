@@ -1,0 +1,46 @@
+\section{Validation}\label{sec:validation}
+
+Sans liste d'anomalies validées, la précision et le rappel ne sont pas calculables. On vérifie donc les propriétés qu'un bon outil doit avoir \citep{campos2016} : réagir aux défauts qu'on sait fabriquer et les nommer correctement \citep{emmott2013}, et ne pas dépendre d'un seul détecteur. La dernière étape est la relecture des résultats par les équipes de l'Arcep. Les expériences sont rejouables par la commande \texttt{python -m carto\_anomalies.experiences}.
+
+Elles portent sur la 4G de ZEOP au deuxième trimestre 2026, sur toute l'île, à \ResolutionNative~m, avec des mailles de \PasAuto~m : \NbMailles{} mailles, dont \NbComparees{} comparées. Avec les réglages par défaut, \NbAnomalies{} mailles dépassent le seuil de 0,9.
+
+\subsection{Défauts injectés}
+
+On choisit des mailles saines (score inférieur à 0,3), on y fabrique un défaut connu, on relance tout le calcul et on regarde trois choses : la maille est-elle signalée, le type affiché est-il le bon, et l'objet d'anomalie correspondant est-il retrouvé ? Quatre défauts sont injectés : un trou rectangulaire sans couverture de 80~m sur 120~m (zone isolée), une lanière d'un pixel sur 500~m (bande fine), une bande d'un niveau plus bas, de 60~m de haut sur 1,2~km de long, dont les deux bords sont des coupures droites 20~\% plus longues que le seuil de 1~km (discontinuité rectiligne) et la suppression des niveaux intermédiaires sur 400~m de côté (transition brutale). Chaque défaut est injecté dix fois, avec trois tirages différents, soit trente cas par type.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.92\linewidth]{e2_injection}
+\caption{Défauts injectés : part des mailles signalées, part du type affiché correct et part des objets du bon type retrouvés.}
+\end{figure}
+
+\begin{table}[htbp]\centering\small
+\caption{Résultats de l'injection de défauts (trois tirages de dix défauts par type).}
+\input{tables/injection}
+\end{table}
+
+\InjDetectes{} défauts sur \InjTotal{} sont signalés et \InjTypes{} sont affichés avec le bon type. Le rang médian est la position de la maille abîmée dans le classement de toutes les mailles, en pourcentage : les défauts injectés se retrouvent tout en haut de la liste.
+
+Ce test a ses limites, et on préfère les dire. Il montre que l'outil retrouve les défauts tels qu'on sait les décrire ; il ne dit rien de ceux qu'on n'a pas imaginés. Les premières versions du test nous ont d'ailleurs corrigés : notre premier défaut « transition brutale » était un petit rectangle sans couverture, que l'outil appelait « zone isolée », et il avait raison. Une transition est une frontière, pas une petite zone ; on a changé le défaut injecté.
+
+\subsection{Accord des détecteurs}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.48\linewidth]{e5_accord}
+\caption{Corrélation de rang entre les trois détecteurs, sur toutes les mailles comparées.}
+\end{figure}
+
+Les trois détecteurs sont corrélés sans être identiques : entre \SpearmanMin{} et \SpearmanMax{}. Parmi les 5~\% de mailles les plus suspectes de chacun, ils en partagent entre \RecouvMin~\% et \RecouvMax~\% deux à deux. Ils ne regardent donc pas les données de la même façon, ce qui était le but : ECOD juge chaque critère séparément, Isolation Forest repère les combinaisons inhabituelles, et la distance aux plus proches voisins mesure l'isolement d'une maille dans l'espace des critères.
+
+Toutes les mailles au-dessus de 0,9 sont au-dessus de 0,5 pour les trois détecteurs à la fois : le score final ne repose jamais sur un seul avis.
+
+\subsection{Le regard des experts}
+
+Ces vérifications montrent que l'outil retrouve les défauts tels qu'on sait les décrire, sans dépendre d'un seul détecteur. La mesure de qualité qui compte reste la relecture par les équipes de l'Arcep, et l'outil est fait pour la rendre rapide :
+\begin{itemize}
+  \item chaque maille signalée a un numéro qui l'ouvre directement dans l'outil ;
+  \item l'export Excel liste les anomalies avec leur explication, leurs coordonnées, un lien vers la photo aérienne et un lien qui rouvre l'endroit dans l'outil ;
+  \item le rapport PDF met sous les yeux, pour les cas les plus suspects, la couverture au pixel près, la photo et le relief ;
+  \item les règles d'explication par le terrain, les seuils de chaque type et les poids du score sont réglables, pour que l'expert puisse les ajuster à ce qu'il observe.
+\end{itemize}
+
+Ce qu'on attend de cette relecture est simple : savoir, pour le haut de la liste, quelles anomalies sont de vraies erreurs de la carte, lesquelles s'expliquent par le terrain, et lesquelles ne valent pas l'attention des équipes. Ces retours serviront à régler les poids de chaque type d'anomalie, puisque toutes n'ont pas la même importance pour l'Arcep. Toutes les expériences de cette page sont faites avec les réglages par défaut.

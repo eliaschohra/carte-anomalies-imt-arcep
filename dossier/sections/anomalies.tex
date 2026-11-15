@@ -1,0 +1,214 @@
+\section{Les anomalies}\label{sec:anomalies}
+
+\subsection{Vue d'ensemble}
+
+On note $\ell(i) \in \{0, 1, 2, 3\}$ le niveau du pixel $i$ (0 pour l'absence de couverture, puis CL, BC et TBC). L'ordre des niveaux a un sens physique : plus le niveau est élevé, plus le signal reçu est fort, et deux niveaux voisins sont séparés par un palier d'environ 10~dB (section~\ref{sec:donnees}). Une différence de niveaux entre deux pixels voisins mesure donc une variation de puissance reçue.
+
+L'outil repère six types d'anomalies. Les quatre premiers donnent lieu à des objets mesurés et localisés au pixel près ; les deux derniers sont des propriétés d'une maille entière. À chaque type correspond un critère calculé sur chaque maille $m$, toujours orienté de la même façon : plus il est grand, plus la maille est suspecte.
+
+\begin{table}[htbp]\centering\small
+\caption{Les six types d'anomalies, leur rattachement à la norme ISO~19157 et leur analogue dans un autre domaine.}
+\begin{tabularx}{\linewidth}{@{}lYY@{}}
+\toprule
+Type & Élément de qualité (ISO 19157) & Analogue ailleurs \\
+\midrule
+Discontinuité rectiligne & cohérence logique & bandes manquantes de Landsat 7, limites de tuiles en mosaïquage \\
+Zone isolée & cohérence topologique & cuvettes artificielles des modèles numériques de terrain \\
+Bande fine & cohérence topologique & «sliver polygons» des superpositions SIG \\
+Transition brutale & exactitude thématique & lois d'atténuation radio \\
+Morcellement & exactitude thématique & effet «poivre et sel» des classifications, chatoiement radar \\
+Écart au voisinage & exactitude thématique & valeurs aberrantes spatiales (LISA) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Un pixel n'est attribué qu'à un seul type. Un confetti n'est pas aussi compté comme bande ou comme transition, le bord d'une petite zone n'est pas une transition, et une frontière droite qui longe une bande fine est attribuée à la bande. Chaque défaut apparaît ainsi sous un seul nom.
+
+Chaque type dépend d'un ou deux seuils physiques (une longueur, une surface, un écart de niveaux). Les valeurs données ci-dessous sont les réglages par défaut ; l'outil permet de les changer type par type, et l'onglet « Réglages » décrit ce que chaque seuil fait gagner et perdre.
+
+Dans les exemples de cette page, tirés de la 4G de ZEOP au deuxième trimestre 2026, chaque anomalie est montrée trois fois sur la même emprise d'environ 1~km : la couverture déclarée au pixel près, avec la maille en noir et les pixels en cause en orange ; la photo aérienne de l'IGN ; le relief tiré du RGE ALTI, avec ses courbes de niveau.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.78\linewidth]{carte_objets}
+\caption{Les mailles signalées sur La Réunion (4G de ZEOP, deuxième trimestre 2026), colorées par type d'anomalie.}
+\end{figure}
+
+\subsection{Discontinuité rectiligne}
+
+\paragraph{Définition.} Une frontière entre deux niveaux, parfaitement droite et alignée sur la grille, sur au moins 1~km.
+
+\paragraph{Ce qu'on observe.} Les contours naturels d'une couverture simulée suivent le relief et la décroissance du signal : en escalier à l'échelle du pixel, ils changent de direction toutes les quelques dizaines de mètres. Certaines cartes contiennent pourtant des frontières parfaitement droites sur des centaines de mètres, avec de la très bonne couverture d'un côté et de la couverture limitée de l'autre. Rien sur le terrain ne trace de telles lignes.
+
+\paragraph{Analogie.} Les images du satellite Landsat~7 présentent depuis 2003 des bandes de données manquantes, droites et régulières, dues à la panne d'un composant de l'instrument \citep{usgs_slcoff}. Plus généralement, toute chaîne de traitement qui découpe le territoire en tuiles laisse des raccords droits quand les tuiles ne se recollent pas parfaitement. Une ligne droite dans un phénomène physique continu est presque toujours la trace d'un traitement.
+
+\photo{landsat7_slcoff.jpg}{https://www.usgs.gov/media/images/sample-slc-slc-gap-mask}{Image Landsat~7 prise après la panne du correcteur de lignes de balayage (à gauche) et masque des lacunes (à droite) : des défauts parfaitement rectilignes dans une image naturelle.}{U.S. Geological Survey, domaine public}
+
+\paragraph{Mesure.} On parcourt chaque ligne et chaque colonne du raster et on relève les suites de frontières consécutives. Une suite de longueur $\lambda \geq L_0$ qui ne longe pas une bande fine est retenue. Pour une maille de pas $p$,
+\begin{equation}
+R_m = \frac{1}{p}\sum_{s \in \mathcal{S}_m} \lambda_s ,
+\end{equation}
+où $\mathcal{S}_m$ est l'ensemble des suites retenues dont le milieu est dans la maille.
+
+\paragraph{Le seuil.} Si les frontières étaient naturelles, la probabilité qu'une suite droite continue d'un pixel de plus serait à peu près constante, et le nombre de suites décroîtrait géométriquement avec la longueur. Sur les \RunsTotal{} frontières droites de La Réunion, cette décroissance s'ajuste très bien entre 50 et 200~m (raison \RaisonGeom{} par pixel) et prédit \RunsAttendu{} suites de plus de 250~m ; on en observe \RunsObs{}, soit \RapportQueue{} fois plus. Les frontières droites longues sont donc bien un phénomène à part. L'Arcep ne s'intéresse qu'aux coupures d'au moins un kilomètre, typiques d'une limite de tuile de calcul : c'est le seuil par défaut, $L_0 = 1$~km. Sur la 4G de ZEOP à La Réunion, la plus longue frontière droite mesure 660~m ; ce type ne ressort donc qu'avec un seuil abaissé, et prend tout son sens sur les cartes de métropole.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{e1_queue_frontieres}
+\caption{Nombre de frontières droites selon leur longueur, en échelle logarithmique. La droite est la décroissance géométrique ajustée entre 50 et 200~m. Au-delà de 250~m, les frontières observées s'en écartent nettement.}
+\end{figure}
+
+\paragraph{Vérification.} Les coupures droites injectées dans des mailles saines (les deux bords d'une bande de 60~m sur 1,2~km, soit 20~\% de plus que le seuil) sont détectées \InjCoupureDet{} fois sur \InjCoupureN{}.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{ex_rectiligne.jpg}
+\caption{Frontière parfaitement droite de 630~m, orientée nord-sud, entre très bonne couverture (à l'ouest) et couverture limitée (à l'est) ; trois frontières droites de l'île sur 983\,542 sont au moins aussi longues. La ligne traverse un versant et un rempart sans que rien, au sol, ne suive son tracé. Repérée avec un seuil de 250~m ; avec le seuil par défaut de 1~km, elle n'est pas signalée. Maille 10\,839, GPS $-21{,}23015$ ; $55{,}75238$.}
+\end{figure}
+
+\subsection{Zone isolée}
+
+\paragraph{Définition.} Un trou ou un îlot de 400~m² à 5~ha, bordé sur au moins 80~\% de son contour par un même niveau, avec au moins deux niveaux d'écart, et pas plus étroit que deux pixels en moyenne.
+
+\paragraph{Ce qu'on observe.} Les poches de bonne couverture au milieu de très bonne couverture sont partout, surtout en montagne : c'est le dégradé normal du signal. En revanche, une zone sans couverture, nette, entourée de très bonne couverture, est rare, et sa forme est parfois carrée ou rectangulaire.
+
+\paragraph{Analogie.} En hydrologie, les modèles numériques de terrain contiennent de petites cuvettes fermées qui n'existent pas sur le terrain. Elles viennent de l'interpolation ou de la résolution, et on les comble systématiquement avant de calculer les écoulements \citep{jenson1988}. Leur signature est la même : une petite zone entièrement entourée, qui contredit la continuité attendue du phénomène. En statistique spatiale, c'est la définition d'une valeur aberrante spatiale : une valeur très différente de toutes ses voisines \citep{shekhar2003}.
+
+\paragraph{Mesure.} On étiquette les composantes connexes de chaque niveau (4-connexité). Pour chaque composante $c$ assez petite, on compte les côtés de pixel qu'elle partage avec chaque niveau voisin. Si un même niveau $\ell_c^{\mathrm{ext}}$ occupe au moins 80~\% de ce contour, et qu'elle ne touche pas le bord de la zone, c'est une enclave. Exiger 80~\% plutôt que 100~\% garde les carrés évidents qui touchent, par un coin, une autre poche de couverture. On calcule
+\begin{equation}
+Z_m = \frac{1}{N_m} \sum_{c \in \mathcal{E}_m} \left|\ell_c - \ell_c^{\mathrm{ext}}\right| \, |c| ,
+\end{equation}
+où $N_m$ est le nombre de pixels de la maille et $|c|$ la surface de l'enclave en pixels. La largeur moyenne est estimée par la surface divisée par la plus grande dimension ; une zone plus étroite que deux pixels est une bande fine.
+
+\paragraph{Vérification.} Les trous rectangulaires injectés (80~m sur 120~m) sont détectés \InjTrouDet{} fois sur \InjTrouN{} et affichés \InjTrouType{} fois avec le bon type. On a aussi cherché les trous directement dans les polygones publiés, sans passer par le raster : sur les 74 trous trouvés sur la 4G de ZEOP, ceux que l'outil ne marque pas comme zones isolées sont des creux en dégradé ou de petits cœurs de couverture limitée, comptés dans le morcellement de leur maille. C'est cette recherche qui a fixé deux règles du critère : un petit amas en L de quelques pixels reste une zone isolée, et une zone peut mêler deux niveaux.
+
+\photo{piton_neiges.jpg}{https://science.nasa.gov/earth/earth-observatory/snow-peak-reunion-island-152265/}{Le Piton des Neiges et les cirques vus par Landsat~8. Avec un tel relief, une zone d'ombre radio peut être réelle : c'est pour cela que l'outil montre la photo aérienne et le relief à côté de chaque anomalie.}{NASA Earth Observatory, données Landsat de l'USGS, domaine public}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{ex_zone.jpg}
+\caption{Trou de 600~m² en couverture limitée, entouré à 100~\% par de la très bonne couverture ; 16 zones sur les 80\,753 de la carte sont des enclaves au moins aussi marquées. La maille est en ville, mais des maisons serrées n'expliquent pas un trou net au milieu de la très bonne couverture. Maille 1\,785, GPS $-21{,}24716$ ; $55{,}36421$.}
+\end{figure}
+
+\subsection{Bande fine}
+
+\paragraph{Définition.} Une lanière d'au plus deux pixels de large et d'au moins 150~m de long, qui reste dans un couloir étroit, et qui est bordée à au moins 70~\% par un même autre niveau.
+
+\paragraph{Ce qu'on observe.} On trouve des lignes d'un ou deux pixels de large qui séparent deux zones du même niveau, par exemple une ligne de bonne couverture de 400~m qui traverse de la très bonne couverture. Aucune propagation réelle ne produit une zone de 10~m de large sur plusieurs centaines de mètres. À l'inverse, un liseré de couverture limitée entre de la bonne couverture et rien du tout est normal : c'est le dégradé du signal vu de près, et la condition sur le bord l'écarte.
+
+\paragraph{Analogie.} Quand on superpose deux couches de polygones dont les limites communes ont été numérisées séparément, de petits polygones très fins apparaissent le long de ces limites. Goodchild a étudié leur nombre dès 1978 \citep{goodchild1978}, et les logiciels de SIG fournissent des règles de topologie pour les repérer. Nos bandes en sont l'équivalent raster : la trace d'une fusion ou d'un découpage imparfait entre deux calculs.
+
+\paragraph{Mesure.} Pour chaque niveau $k$, on prend le masque $M_k$ de ses pixels et on lui applique une ouverture morphologique par un carré $B$ de trois pixels de côté \citep{serra1982}. Ce qui disparaît, $M_k \setminus (M_k \circ B)$, est exactement ce qui est plus étroit que trois pixels. Ces pixels fins sont regroupés en objets (8-connexité). Pour chaque objet $b$ de $n_b$ pixels, on calcule les deux valeurs propres $\mu_1 \geq \mu_2$ de la matrice de covariance des coordonnées de ses pixels. Pour un segment de $N$ pixels, la variance le long de l'axe vaut $(N^2 - 1)/12$ ; on en déduit la longueur, la largeur moyenne et l'étalement en travers :
+\begin{equation}
+\lambda_b = \delta\sqrt{12\,\mu_1 + 1}, \qquad w_b = \frac{n_b\,\delta^2}{\lambda_b}, \qquad e_b = \delta\sqrt{12\,\mu_2 + 1} .
+\end{equation}
+On garde les objets avec $\lambda_b \geq 150$~m, $w_b \leq 2{,}5$ pixels, $e_b \leq \max(4\,\delta, 0{,}15\,\lambda_b)$, et bordés à au moins 70~\% par un même autre niveau. Puis
+\begin{equation}
+S_m = \frac{1}{p} \sum_{b \in \mathcal{B}_m} \lambda_b .
+\end{equation}
+
+\paragraph{Vérification.} Les bandes injectées (un pixel de large sur 500~m) sont détectées \InjBandeDet{} fois sur \InjBandeN{} et affichées \InjBandeType{} fois avec le bon type.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{ex_bande.jpg}
+\caption{Lanière de couverture limitée d'environ 316~m sur 16~m, coincée dans une zone sans couverture ; 21 parties étroites de l'île sur 101\,134 sont au moins aussi longues. La photo montre une pente boisée, sans route ni crête qui suive la lanière. Maille 7\,806, GPS $-21{,}05742$ ; $55{,}61214$.}
+\end{figure}
+
+\subsection{Transition brutale}
+
+\paragraph{Définition.} Une portion de frontière d'au moins 100~m entre deux grandes zones, où l'on passe directement d'un niveau à un niveau non voisin, par exemple de la très bonne couverture à l'absence de couverture, sans palier intermédiaire.
+
+\paragraph{Ce qu'on observe.} Dans la grande majorité des mailles, les frontières passent par les niveaux voisins : on rencontre de la bonne couverture entre la très bonne et la limitée. Seules \NbMaillesBrutales{} mailles sur \NbComparees{} contiennent une rupture d'au moins 100~m.
+
+\paragraph{Analogie.} En propagation radio, l'affaiblissement moyen croît avec le logarithme de la distance \citep{hata1980}, et les variations dues aux obstacles (l'effet de masque) sont corrélées dans l'espace sur plusieurs dizaines de mètres \citep{gudmundson1991}. Entre deux pixels voisins de 10~m, le signal varie donc en général peu. Comme deux niveaux voisins sont séparés par un écart de l'ordre de l'affaiblissement à l'entrée des bâtiments \citep{itup2109}, sauter deux ou trois niveaux en 10~m suppose une chute de puissance très brutale. Cela arrive derrière une falaise, mais c'est rare.
+
+\paragraph{Mesure.} Sur l'ensemble $\mathcal{F}_m$ des paires de pixels voisins de niveaux différents, on repère celles dont l'écart vaut au moins 2. On exclut les pixels déjà attribués à un autre type et les bords des petites zones (5~ha au plus) : le bord d'un petit carré isolé n'est pas une transition, c'est le carré qui est anormal. Les pixels en rupture sont regroupés en objets, et on ne garde que ceux qui courent sur au moins 100~m de frontière. Avec $\mathcal{T}_m$ l'ensemble des paires gardées,
+\begin{equation}
+T_m = \frac{|\mathcal{T}_m|}{|\mathcal{F}_m| + \lambda}, \qquad \lambda = 20 .
+\end{equation}
+Le terme $\lambda$ évite qu'une maille avec trois paires de frontière, toutes brutales, obtienne un ratio de 100~\%.
+
+\paragraph{Vérification.} Dans des zones de dégradé, on supprime les niveaux intermédiaires sur 400~m de côté. Ces ruptures sont détectées \InjRuptureDet{} fois sur \InjRuptureN{} et affichées \InjRuptureType{} fois avec le bon type.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{ex_transition.jpg}
+\caption{Sur environ 330~m, on passe directement de la très bonne couverture à la couverture limitée ; c'est la rupture la plus étendue de l'île. Elle suit une ligne droite qui coupe le lit d'une rivière de part en part. Maille 7\,759, GPS $-21{,}26969$ ; $55{,}61016$.}
+\end{figure}
+
+\subsection{Morcellement}
+
+\paragraph{Définition.} Une maille qui contient au moins quatre confettis, c'est-à-dire des zones de 400~m² ou moins qui tranchent d'au moins deux niveaux avec ce qui les entoure, en nombre anormal par kilomètre de frontière.
+
+\paragraph{Ce qu'on observe.} Un pixel de couverture limitée au milieu de bonne couverture, c'est la fluctuation normale d'un signal en bord de zone, et l'outil ne le compte pas. Un pixel de très bonne couverture au milieu de rien, ou l'inverse, n'a pas d'explication physique simple. Quand ces confettis se multiplient, la frontière ressemble à du bruit de calcul.
+
+\paragraph{Analogie.} Les cartes d'occupation du sol produites pixel par pixel présentent un effet «poivre et sel» : des pixels isolés mal classés au milieu de zones homogènes. On le corrige par un filtre majoritaire ou par une unité minimale de cartographie \citep{lillesand2015}. Les images radar présentent un phénomène voisin, le chatoiement, dû à l'interférence des échos \citep{goodman1976}. En écologie du paysage, la densité de taches et de lisières sert justement à quantifier la fragmentation \citep{mcgarigal1995}.
+
+\photo{radar_reunion.jpg}{https://science.nasa.gov/photojournal/space-radar-image-of-reunion-island/}{Image radar de La Réunion acquise par SIR-C/X-SAR en 1994. Le grain de l'image est le chatoiement, l'analogue physique de nos confettis.}{NASA/JPL, domaine public}
+
+\paragraph{Mesure.} Le nombre $n_m^{\mathrm{c}}$ de confettis contrastés est rapporté à la longueur de frontière en kilomètres plutôt qu'à la surface : une zone de relief a naturellement beaucoup de frontières, ce qu'on cherche c'est une frontière anormalement bruitée.
+\begin{equation}
+M_m = \mathbb{1}\left[n_m^{\mathrm{c}} \geq 4\right] \frac{n_m^{\mathrm{c}}}{|\mathcal{F}_m| \cdot \delta / 1000 + 0{,}5} ,
+\end{equation}
+avec $\delta$ la taille du pixel en mètres. En dessous de quatre confettis par maille, le comptage est trop incertain pour conclure.
+
+\paragraph{En ville.} La simulation tient compte des bâtiments : rues et cours peuvent découper la couverture à l'échelle de 10~m. Sur la photo aérienne, les confettis tombent souvent sur les maisons d'un village ou d'un quartier. C'est pour cela que le morcellement fait partie des types que le bâti peut expliquer (onglet « Anomalies explicables par le terrain »), et que l'outil montre la photo à côté de chaque maille.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{ex_morcellement.jpg}
+\caption{29 confettis contrastés, soit 3,3 par kilomètre de frontière : aucune autre maille de l'île n'en compte plus. Reportés sur la photo, ils tombent presque tous sur les maisons d'un village entouré de champs. Maille 7\,833, GPS $-20{,}93547$ ; $55{,}61327$.}
+\end{figure}
+
+\paragraph{Contexte.} Les cirques sont légitimement morcelés. La densité de frontières $D_m = |\mathcal{F}_m| / |\mathcal{P}_m|$ est utilisée comme critère de contexte : elle entre dans les détecteurs qui comparent les mailles en bloc, pour comparer une maille de montagne à d'autres mailles de montagne, mais jamais dans le type.
+
+\photo{mafate.jpg}{https://imaggeo.egu.eu/view/921/}{Le cirque de Mafate. Ce relief découpe naturellement la couverture : un morcellement à cet endroit n'est pas suspect en soi.}{Jean-Daniel Paris, EGU Imaggeo, CC BY-NC-SA 3.0}
+
+\subsection{Écart au voisinage}
+
+\paragraph{Définition.} Une maille dont le niveau moyen tranche sur un voisinage homogène, et qui est seule à trancher.
+
+\paragraph{Analogie.} C'est la première loi de la géographie, «tout est lié à tout, mais les choses proches sont plus liées que les choses éloignées» \citep{tobler1970}, appliquée à rebours : une maille qui ne ressemble pas à ses voisines mérite un regard. Les indicateurs locaux d'association spatiale \citep{anselin1995} et le test de Shekhar \citep{shekhar2003} formalisent cette idée.
+
+\paragraph{Mesure.} Avec $q_m = \frac{1}{3}\sum_k k\, f_{m,k}$ le niveau moyen de la maille ($f_{m,k}$ étant la part du niveau $k$) et $V_m$ l'ensemble de ses voisines sur deux couronnes (18 mailles pour un hexagone), on calcule un écart robuste à la médiane, divisé par la dispersion des voisines mesurée par l'écart absolu médian \citep{rousseeuw1993} :
+\begin{equation}
+z_m = \frac{\left| q_m - \operatorname{med}_{v \in V_m} q_v \right|}{1{,}4826 \operatorname{MAD}_{v \in V_m}(q_v) + 0{,}05} .
+\end{equation}
+On met $z_m$ à zéro s'il vaut moins de 3, ou si une voisine directe ressemble davantage à la maille qu'à la médiane : une zone qui se prolonge dans la maille d'à côté, comme une vallée à l'ombre d'une crête, n'est pas une maille isolée. La médiane et la dispersion locale relativisent l'écart sur une pente régulière.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{ex_voisinage.jpg}
+\caption{Qualité moyenne de 0,82 contre 1,00 pour la médiane de ses 18 voisines, dont plus de la moitié sont entièrement en très bonne couverture : la maille est seule à trancher, et aucune autre maille de l'île ne s'en écarte autant. Maille 6\,701, GPS $-21{,}23321$ ; $55{,}56878$.}
+\end{figure}
+
+\subsection{Anomalies explicables par le terrain}\label{explicables}
+
+\paragraph{Le principe.} La simulation tient compte des immeubles et du relief (section~\ref{sec:donnees}). Les rues et l'ombre des bâtiments découpent la couverture à l'échelle de 10~m ; une crête coupe le signal net et laisse une poche à l'ombre. Ces formes sont improbables pour un signal en terrain dégagé, mais elles ont une cause plausible. L'outil va donc voir le terrain avant de conclure.
+
+\paragraph{La mesure.} Pour chaque maille, l'outil va chercher deux informations sur la Géoplateforme de l'IGN, sans clé d'accès : les bâtiments de la BD TOPO \citep{ign_bdtopo}, dont il garde l'emprise au sol, et les altitudes du RGE ALTI sur une grille de 100~m \citep{ign_altimetrie}. Il en tire la part de la maille couverte de bâtiments $b_m$ et le dénivelé $h_m$ entre son point le plus haut et son point le plus bas. Une maille signalée est explicable si
+\begin{equation}
+\left(b_m \geq 5~\% \text{ et } t_m \in \mathcal{T}_{\mathrm{bâti}}\right) \quad \text{ou} \quad \left(h_m \geq 150~\text{m} \text{ et } t_m \in \mathcal{T}_{\mathrm{relief}}\right),
+\end{equation}
+où $t_m$ est son type. Le bâti explique les bandes fines, le morcellement, les petites zones isolées, les écarts au voisinage et les transitions ; le relief explique les transitions, les zones isolées, les écarts au voisinage et le morcellement. Une discontinuité rectiligne n'est jamais explicable : ni une ville ni une montagne ne tracent une ligne droite d'un kilomètre.
+
+\paragraph{Ce qu'en fait l'outil.} Une anomalie explicable n'est pas supprimée : une vraie erreur peut tomber en ville, et c'est à l'Arcep de trancher. Son score est multiplié par $1 - \alpha$ (avec $\alpha = 0{,}5$ par défaut), elle passe au vert sur la carte, et la raison est écrite à côté, avec les chiffres : part de bâti, nombre de bâtiments, dénivelé. Les anomalies sans explication clignotent pour attirer l'œil ; l'utilisateur peut couper le clignotement. Les deux seuils, 5~\% de bâti et 150~m de dénivelé, sont réglables dans l'onglet « Score » de l'outil.
+
+\paragraph{Le fond photo à la date de la carte.} Pour juger une anomalie, il faut voir le terrain tel qu'il était quand la carte a été calculée : un lotissement construit depuis peut expliquer, ou au contraire masquer, un découpage. L'outil choisit donc, dans le catalogue de l'IGN, le millésime de photo aérienne le plus proche de la fin du trimestre de la carte, et l'utilisateur peut revenir à la photo la plus récente d'un clic.
+
+\subsection{Réglages par type}\label{sec:reglages}
+
+Les seuils ci-dessous ont été fixés en regardant les objets un par un sur La Réunion, vérifiés par l'injection de défauts (section~\ref{sec:validation}), et, pour les frontières droites, fixés avec l'Arcep. Ils sont modifiables dans l'outil, dans l'onglet « Analyse ».
+
+\begin{table}[htbp]\centering\small
+\caption{Seuils par défaut et effet d'un réglage plus bas ou plus haut.}
+\begin{tabularx}{\linewidth}{@{}lrYY@{}}
+\toprule
+Seuil & Défaut & Plus bas & Plus haut \\
+\midrule
+Longueur d'une frontière droite & 1~km & coupures plus courtes (jusqu'à 100~m), mais les marches du raster créent des segments droits naturels & seules les limites de tuile très longues (jusqu'à 5~km) \\
+Surface d'une zone isolée & 400~m² & poches de quelques pixels, plus de bruit & seules les poches nettes \\
+Écart de niveaux d'une zone isolée & 2 & le dégradé normal devient suspect & seulement rien dans du très bon, et l'inverse \\
+Longueur d'une bande fine & 150~m & les petites lanières reviennent, utile pour regarder une zone de près & seules les longues lanières \\
+Largeur d'une bande fine & 2~pixels & seules les lanières d'un pixel & des défauts plus épais, mais aussi des couloirs naturels \\
+Part du bord d'une bande & 70~\% & les liserés de dégradé reviennent & seules les lanières plongées dans un seul niveau \\
+Part du contour d'une zone isolée & 80~\% & des poches bordées de plusieurs niveaux & seulement les zones entièrement entourées \\
+Longueur d'une rupture & 100~m & quelques pixels qui se touchent remontent & seules les longues frontières sans palier \\
+Confettis par maille & 4 & les mailles de relief remontent & seules les mailles très mitées \\
+Écart au voisinage & 3 & ombres de relief naturelles & seules les poches très nettes \\
+\bottomrule
+\end{tabularx}
+\end{table}

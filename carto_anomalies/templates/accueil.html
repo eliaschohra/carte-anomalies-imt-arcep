@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block classe %}lecture accueil{% endblock %}
+{% block corps %}
+<main class="page large">
+  <section class="une">
+    <div class="une-texte">
+      <h1>Repérer les anomalies dans les cartes de couverture mobile</h1>
+      <p>Chaque trimestre, l'Arcep publie les cartes de couverture simulées par les opérateurs. Certaines zones ont des formes qu'aucune propagation radio ne produit : coupures parfaitement droites, trous isolés, bandes de dix mètres de large. Cet outil les repère sans exemple préalable, attribue à chaque zone un score entre 0 et 1, et explique chaque score par des objets mesurés et localisés.</p>
+      <p class="discret">Projet commande entreprise n° 81, IMT Atlantique, pour l'Arcep. Septembre 2026 à janvier 2027.</p>
+      <div class="une-actions">
+        <a class="btn plein grand" href="/outil">Ouvrir l'outil</a>
+        <a class="btn grand" href="/demarche">Lire la démarche</a>
+        <a class="btn grand" href="/rapports">Derniers rapports</a>
+      </div>
+    </div>
+    <figure class="une-carte">
+      <img src="/static/figures/carte_reunion.png" alt="Carte de La Réunion : couverture 4G de ZEOP et mailles suspectes">
+      <figcaption>La Réunion, 4G de ZEOP, deuxième trimestre 2026. La couverture déclarée en bleu-vert, du plus clair (limitée) au plus foncé (très bonne) ; en rouge, les {{ c.NbAnomalies }} mailles dont le score dépasse 0,9.</figcaption>
+    </figure>
+  </section>
+
+  <section class="bande-etapes">
+    <h2>Comment on procède</h2>
+    <ol class="etapes-une">
+      <li><b>Revenir au raster.</b> Les polygones publiés sont un raster de 10 m vectorisé. On le reconstitue exactement, trous compris.</li>
+      <li><b>Découper en mailles.</b> Des hexagones de taille réglable fixent l'échelle d'analyse et rendent les zones comparables.</li>
+      <li><b>Mesurer et scorer.</b> Sept critères par maille, puis trois détecteurs non supervisés : ECOD, Isolation Forest et kNN.</li>
+      <li><b>Expliquer.</b> Chaque maille suspecte est justifiée par des objets précis : un segment, un trou, une bande, une rupture.</li>
+    </ol>
+  </section>
+
+  <section class="deux-col">
+    <div>
+      <h2>Ce qu'on a vérifié</h2>
+      <table class="chiffres-une">
+        <tr><td>Défauts fabriqués puis retrouvés</td><td>{{ c.InjDetectes }} sur {{ c.InjTotal }}</td></tr>
+        <tr><td>Défauts retrouvés avec le bon type</td><td>{{ c.InjTypes }} sur {{ c.InjTotal }}</td></tr>
+        <tr><td>Mailles signalées notées au-dessus de 0,5 par chacun des trois détecteurs</td><td>toutes</td></tr>
+        <tr><td>Frontières droites de plus de 250 m, observées et attendues</td><td>{{ c.RunsObs }} contre {{ c.RunsAttendu }}</td></tr>
+        <tr><td>Analyse complète de La Réunion à 10 m</td><td>environ 15 s</td></tr>
+        <tr><td>France métropolitaine, mailles de 1 000 m</td><td>640 000 mailles, environ 1 h de calcul</td></tr>
+      </table>
+      <p class="discret">Détail et méthode des mesures dans la page <a href="/validation">Validation</a>.</p>
+    </div>
+    <div>
+      <h2>Pour aller plus loin</h2>
+      <dl class="sommaire">
+        <dt><a href="/projet">Le projet</a></dt><dd>La demande de l'Arcep, les livrables et les contraintes.</dd>
+        <dt><a href="/donnees">Les données</a></dt><dd>D'où viennent les fichiers et ce qu'on y a découvert.</dd>
+        <dt><a href="/demarche">La démarche</a></dt><dd>Comment la méthode s'est construite, pistes abandonnées comprises.</dd>
+        <dt><a href="/maillage">Le maillage</a></dt><dd>Pourquoi des hexagones, et comment on choisit leur taille.</dd>
+        <dt><a href="/anomalies">Les anomalies</a></dt><dd>Les six types, leurs analogues dans d'autres domaines, leurs preuves.</dd>
+        <dt><a href="/detecteurs">Les détecteurs</a></dt><dd>ECOD, Isolation Forest, kNN et le passage à une probabilité.</dd>
+        <dt><a href="/code">Le code</a></dt><dd>Chaque partie du code, expliquée.</dd>
+      </dl>
+    </div>
+  </section>
+</main>
+<footer class="pied">Données de couverture : Arcep, licence ouverte. Fonds de carte : IGN Géoplateforme, sans clé d'accès.</footer>
+{% endblock %}

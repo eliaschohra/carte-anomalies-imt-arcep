@@ -1,0 +1,62 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setmainlanguage{french}
+\setmainfont{Latin Modern Roman}
+\setsansfont{Latin Modern Sans}
+\setmonofont{Latin Modern Mono}[Scale=0.95]
+\usepackage{amsmath,amssymb}
+\usepackage[a4paper,margin=2.6cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf,labelsep=period}
+\usepackage[numbers,sort]{natbib}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt}
+\usepackage{microtype}
+
+\graphicspath{{figures/}{photos/}}
+
+% Photo réelle : incluse si le fichier est présent, sinon un cadre avec le lien.
+\newcommand{\photo}[4]{%
+  \begin{figure}[htbp]\centering
+  \IfFileExists{photos/#1}{\includegraphics[width=0.78\linewidth]{photos/#1}}{\fbox{\parbox{0.7\linewidth}{\centering\small Photo disponible en ligne :\\\url{#2}}}}
+  \caption{#3 \emph{Crédit : #4.}}
+  \end{figure}}
+
+\input{chiffres}
+
+\title{Détection d'anomalies sur les cartes de couverture mobile\\[4pt]\large Dossier technique, projet commande entreprise n\textsuperscript{o}~81}
+\author{Alexis Pujol, Elias Chohra, Lola Lenée, Benoît Lot,\\Maxence Lepetit, Quentin Mourier, Mohamed-Amine Benabdallah\\[4pt]\small IMT Atlantique, campus de Nantes, pour l'Arcep}
+\date{\DateDossier}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent L'Arcep publie chaque trimestre les cartes de couverture mobile simulées par les opérateurs, et souhaite repérer automatiquement les zones où la forme de la couverture déclarée est peu plausible. On montre d'abord que les polygones publiés sont en réalité un raster de \ResolutionNative~m vectorisé, ce qui nous conduit à travailler au pixel et à découper le territoire en mailles hexagonales. Sur chaque maille, on mesure sept critères inspirés de la qualité des données géographiques, de l'écologie du paysage et de la physique de la propagation radio, puis trois détecteurs non supervisés (ECOD, Isolation Forest, distance aux plus proches voisins) produisent un score entre 0 et 1. Chaque maille suspecte est expliquée par des objets d'anomalie mesurés et localisés. Sur la 4G de ZEOP à La Réunion, \InjDetectes{} défauts injectés sur \InjTotal{} sont détectés et \InjTypes{} sont correctement typés, et les frontières droites de plus de 250~m sont \RapportQueue{} fois plus nombreuses que ce que prédit une décroissance naturelle.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\input{sections/projet}
+\input{sections/donnees}
+\input{sections/demarche}
+\input{sections/maillage}
+\input{sections/anomalies}
+\input{sections/detecteurs}
+\input{sections/validation}
+\input{sections/outil}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

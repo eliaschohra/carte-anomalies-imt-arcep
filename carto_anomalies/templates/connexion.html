@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block titre %}Accès équipe | Anomalies de couverture{% endblock %}
+{% block corps %}
+<main class="connexion">
+  <form method="post" action="/connexion" class="carte-connexion">
+    <h1>Accès équipe</h1>
+    <p>Les pages du projet, le dossier et les rapports sont réservés à l'équipe et à l'Arcep. L'outil reste ouvert à tous.</p>
+    {% if erreur %}<p class="erreur" role="alert">{{ erreur }}</p>{% endif %}
+    <label for="identifiant">Identifiant</label>
+    <input id="identifiant" name="identifiant" autocomplete="username" required autofocus>
+    <label for="mot_de_passe">Mot de passe</label>
+    <input id="mot_de_passe" name="mot_de_passe" type="password" autocomplete="current-password" required>
+    <input type="hidden" name="suite" value="{{ suite }}">
+    <button class="btn plein" type="submit">Se connecter</button>
+    <a class="discret" href="/outil">Aller à l'outil sans se connecter</a>
+  </form>
+</main>
+{% endblock %}

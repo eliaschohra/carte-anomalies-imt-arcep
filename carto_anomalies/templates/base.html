@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block titre %}Anomalies de couverture{% endblock %}</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/static/favicon_imt_32.png?v=2">
+<link rel="icon" type="image/png" sizes="180x180" href="/static/favicon_imt_180.png?v=2">
+<link rel="apple-touch-icon" href="/static/favicon_imt_180.png?v=2">
+<link rel="stylesheet" href="{{ v('site.css') }}">
+{% block tete %}{% endblock %}
+</head>
+<body class="{% block classe %}{% endblock %}">
+<header class="entete">
+  <a class="marque" href="/">
+    <img class="logo-imt" src="/static/logo_imt_atlantique.svg?v=2" alt="IMT Atlantique" width="56" height="32">
+    <span class="marque-sep" aria-hidden="true"></span>
+    <span>Anomalies de couverture</span>
+  </a>
+  <button class="menu-mobile" aria-label="Menu" onclick="document.body.classList.toggle('menu-ouvert')">
+    <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+  </button>
+  <nav class="nav-principale" aria-label="Pages">
+    {% if connecte %}
+    {% for cle, lib in pages %}<a href="/{{ cle }}" class="{{ 'actif' if actif == cle }}">{{ lib }}</a>{% endfor %}
+    <span class="nav-sep"></span>
+    <a href="/code" class="{{ 'actif' if actif == 'code' }}">Code</a>
+    <a href="/references" class="{{ 'actif' if actif == 'references' }}">Références</a>
+    {% endif %}
+  </nav>
+  <div class="entete-actions">
+    <a class="btn {{ 'actif' if actif == 'rapports' }}" href="{{ '/rapports' if connecte or not acces_actif else '/connexion?suite=/rapports' }}" title="Le dossier technique et les derniers rapports d'anomalies">Lire le rapport</a>
+    <a class="btn plein {{ 'actif' if actif == 'outil' }}" href="/outil">Ouvrir l'outil</a>
+    {% if acces_actif %}{% if connecte %}<a class="btn" href="/deconnexion">Se déconnecter</a>{% else %}<a class="btn" href="/connexion?suite=/">Accès équipe</a>{% endif %}{% endif %}
+  </div>
+</header>
+{% block corps %}{% endblock %}
+{% block scripts %}{% endblock %}
+</body>
+</html>

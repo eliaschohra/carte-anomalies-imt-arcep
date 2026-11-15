@@ -1,0 +1,84 @@
+\section{Les détecteurs et le score}\label{sec:detecteurs}
+
+\subsection{Trois détecteurs}
+
+Chaque maille $m$ est décrite par un vecteur de sept critères $x_m \in \mathbb{R}^7$. Il s'agit de dire à quel point ce vecteur sort de l'ordinaire, sans exemple d'anomalie pour apprendre : c'est le travail d'un détecteur non supervisé. Les grands bancs d'essai montrent qu'aucune méthode ne domine les autres sur tous les jeux de données \citep{han2022adbench} : les performances dépendent de la forme des anomalies, que l'on ne connaît pas ici. La littérature sur les ensembles recommande alors de combiner des détecteurs qui regardent les données de façons différentes \citep{aggarwal2013, zimek2014}.
+
+L'outil en combine trois, aux points de vue complémentaires : ECOD regarde chaque critère séparément, Isolation Forest repère les combinaisons inhabituelles, et la distance aux plus proches voisins mesure l'isolement global. La figure ci-dessous les montre sur un petit exemple à deux dimensions qu'on peut dessiner : 300 points ordinaires formant un nuage allongé, et six points ajoutés à l'écart.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{detecteurs_jouet}
+\caption{Les trois détecteurs sur un exemple à deux dimensions. Points bleus : le nuage ordinaire ; points blancs : les six points ajoutés ; cercles orange : les six points les mieux notés par chaque détecteur. Le fond va du blanc (banal) au cramoisi (suspect). ECOD, qui regarde chaque axe séparément, manque les points placés en travers du nuage ; les deux autres les voient.}
+\end{figure}
+
+Les implémentations s'appuient sur scikit-learn \citep{pedregosa2011} ; ECOD, qui tient en quelques lignes, est écrit directement, selon l'article original et l'implémentation de référence de PyOD \citep{zhao2019pyod}.
+
+\subsection{ECOD}
+
+ECOD \citep{li2022ecod} part d'une idée simple : une valeur est aberrante si elle tombe dans une queue de la distribution empirique de son critère. Pour chaque critère $j$, on estime la probabilité d'observer une valeur au moins aussi grande,
+\begin{equation}
+\hat{F}_j^{>}(x) = \frac{1}{n} \left| \{ i : x_{ij} \geq x \} \right| ,
+\end{equation}
+puis on additionne les rarétés sur tous les critères :
+\begin{equation}
+O_{\mathrm{ECOD}}(x_m) = \sum_{j} -\log \hat{F}_j^{>}(x_{mj}) .
+\end{equation}
+Si 3 mailles sur 3\,000 ont une valeur au moins aussi forte, la maille reçoit $-\log(0{,}001) \approx 6{,}9$ pour ce critère. L'article original regarde les deux queues ; comme nos critères sont tous orientés (plus grand veut dire plus suspect), l'outil ne garde que la queue droite.
+
+ECOD a trois qualités précieuses ici : il n'a aucun hyperparamètre, il est déterministe, et son score se décompose exactement critère par critère. C'est lui qui donne le type d'anomalie : la famille de critères qui contribue le plus à $O_{\mathrm{ECOD}}$. Si aucun critère n'est dans les 5~\% les plus extrêmes, c'est la combinaison qui est rare, et la maille est classée « atypie combinée ». La densité de frontières, critère de contexte, n'entre pas dans ECOD.
+
+\subsection{Isolation Forest}
+
+Isolation Forest \citep{liu2008, liu2012} isole les points par des coupures aléatoires : on choisit un critère au hasard, puis un seuil au hasard entre son minimum et son maximum, et on recommence jusqu'à ce que chaque point soit seul. Un point atypique s'isole en peu de coupures, un point au milieu du nuage en demande beaucoup.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.72\linewidth]{isolation_coupe}
+\caption{Une série de coupures au hasard d'Isolation Forest : il en faut 4 pour laisser seul le point à l'écart, 17 pour un point du centre.}
+\end{figure}
+
+En notant $h(x)$ la profondeur à laquelle $x$ est isolé et $c(\psi)$ la profondeur moyenne attendue pour un échantillon de taille $\psi$,
+\begin{equation}
+s(x) = 2^{-\mathbb{E}[h(x)] / c(\psi)}, \qquad c(\psi) = 2H(\psi - 1) - \frac{2(\psi - 1)}{\psi},
+\end{equation}
+où $H$ est le nombre harmonique. L'outil utilise 300 arbres et des sous-échantillons de 512 mailles. Contrairement à ECOD, Isolation Forest voit les combinaisons : une maille un peu au-dessus de la moyenne sur trois critères à la fois peut s'isoler vite.
+
+Avant ce détecteur et le suivant, chaque critère est divisé par le 90\textsuperscript{e} centile de ses valeurs non nulles puis passé en $\log(1 + x)$. Les critères sont très asymétriques (beaucoup de zéros, une longue queue) et n'ont pas la même unité ; sans cette mise à l'échelle, celui qui a les plus grands nombres dominerait tout.
+
+\subsection{Distance aux plus proches voisins}
+
+Le troisième détecteur mesure la distance moyenne d'une maille à ses $k = 20$ plus proches voisines dans l'espace des critères \citep{ramaswamy2000, angiulli2002} :
+\begin{equation}
+O_{\mathrm{kNN}}(x_m) = \frac{1}{k} \sum_{v \in \mathrm{kNN}(x_m)} \lVert x_m - x_v \rVert .
+\end{equation}
+Loin de toutes les autres, une maille est suspecte. Ce détecteur est préféré au facteur local d'aberration (LOF) \citep{breunig2000}, plus courant, parce que des milliers de mailles homogènes ont exactement les mêmes valeurs : ces doublons rendent les densités locales de LOF instables, jusqu'à des scores démesurés, alors qu'ils ne gênent pas une simple distance.
+
+\subsection{Du score à la probabilité estimée}
+
+Les trois scores n'ont ni la même échelle ni la même signification : ECOD donne une somme de logarithmes, Isolation Forest un nombre entre 0,3 et 0,8, kNN une distance. On les ramène entre 0 et 1 par la normalisation gaussienne de \citet{kriegel2011} :
+\begin{equation}
+P(s) = \max\left(0,\ \mathrm{erf}\left(\frac{s - \mu}{\sigma\sqrt{2}}\right)\right),
+\end{equation}
+où $\mu$ et $\sigma$ sont la moyenne et l'écart-type du score sur les mailles comparées. Le score final est la moyenne des trois probabilités. Une maille est signalée au-delà de 0,9 ; l'outil permet de déplacer ce seuil.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{score_types}
+\caption{La 4G de ZEOP au deuxième trimestre 2026. À gauche, le score des \NbComparees{} mailles comparées : presque toutes sont près de 0, un petit groupe se détache au-dessus du seuil. À droite, le type des \NbAnomalies{} mailles signalées.}
+\end{figure}
+
+Cette valeur est un degré de suspicion, comparable d'une maille à l'autre et d'une carte à l'autre, qu'on appelle « probabilité estimée » par commodité. Ce n'est pas une probabilité calibrée : sans anomalie étiquetée, rien ne permet de dire que 0,9 correspond à neuf chances sur dix d'être une erreur. Elle est aussi relative : la même maille monte ou descend si le reste de la carte change. Quelques dizaines de cas validés par l'Arcep suffisent à la recaler.
+
+Comme la normalisation sature vers 1 pour les cas extrêmes, plusieurs dizaines de mailles peuvent afficher 1,00. L'outil les départage par leur rang moyen dans les trois détecteurs ; c'est ce rang qui ordonne la liste des anomalies, l'export Excel et le rapport PDF.
+
+\subsection{Quelles mailles on compare}
+
+On ne compare au modèle que les mailles où il se passe quelque chose : celles qui sont couvertes, ou voisines d'une maille couverte. Les mailles entièrement en mer, ou vides loin de toute couverture, écraseraient sinon la distribution « normale », et toute maille couverte paraîtrait atypique. Les mailles dont moins de 30~\% des pixels sont dans la zone (sur la côte, par exemple) sont également écartées, parce que leurs proportions ne sont pas fiables.
+
+\subsection{Régler l'heuristique}\label{heuristique}
+
+Le score final dépend de deux choix : le poids de chaque critère et celui de chaque détecteur. Par défaut, tous valent 1. L'outil permet de les moduler dans l'onglet « Score », pour qu'un expert puisse dire par exemple « sur ce territoire, le morcellement m'intéresse peu, les coupures droites beaucoup » : chaque critère $j$ reçoit un poids $w_j$ entre 0 et 3, chaque détecteur $d$ un poids $\omega_d$ entre 0 et 1.
+
+Dans ECOD, le poids multiplie l'apport du critère : $O_{\mathrm{ECOD}}(x_m) = \sum_j w_j\, c_{m,j}$, où $c_{m,j}$ est le $-\log$ de la probabilité de queue. Pour Isolation Forest et les plus proches voisins, il étire ou écrase l'axe du critère avant le calcul : à poids nul, le critère ne sépare plus aucune maille. Le score final devient la moyenne pondérée
+\begin{equation}
+P_m = \frac{\sum_d \omega_d\, P_d(x_m)}{\sum_d \omega_d} .
+\end{equation}
+Changer un poids ne refait pas les critères, seulement les détecteurs : le nouveau score est prêt en quelques secondes. Le même onglet résume ce que contient la zone : la part des mailles signalées, type par type, et la part de celles qui ont une explication sur le terrain.

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block titre %}Derniers rapports | Anomalies de couverture{% endblock %}
+{% block classe %}lecture{% endblock %}
+{% block corps %}
+<main class="page">
+  <div class="tete-page">
+    <h1>Derniers rapports</h1>
+    <div class="intro"><p>Les documents remis à l'Arcep, du plus récent au plus ancien.</p></div>
+  </div>
+  <div class="rapports">
+    {% for r in rapports %}
+    <a class="rapport" href="/rapports/{{ r.fichier }}" target="_blank">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
+      <div>
+        <b>{{ r.titre }}</b><span class="discret">{{ r.date }}{% if r.taille %} · PDF, {{ r.taille }}{% endif %}</span>
+        {% if r.resume %}<p>{{ r.resume }}</p>{% endif %}
+      </div>
+    </a>
+    {% else %}
+    <p class="discret">Aucun rapport pour l'instant.</p>
+    {% endfor %}
+  </div>
+</main>
+<footer class="pied">Projet commande entreprise n° 81, IMT Atlantique, pour l'Arcep.</footer>
+{% endblock %}

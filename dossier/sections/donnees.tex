@@ -1,0 +1,58 @@
+\section{Les données}\label{sec:donnees}
+
+\subsection{D'où viennent les fichiers}
+
+L'Arcep nous a orientés vers ses données ouvertes : le site \url{https://data.arcep.fr/mobile/couvertures_theoriques/}, qui alimente aussi la carte grand public Mon réseau mobile \citep{monreseaumobile}. Les fichiers sont rangés par trimestre, puis par zone (métropole ou outre-mer) et par territoire. Pour La Réunion, le dossier d'un trimestre contient un fichier par opérateur, par technologie et par usage, par exemple \texttt{2026\_T2\_couv\_974\_ZEOP\_4G\_data.gpkg.7z}. Depuis le deuxième trimestre 2022 le format est le GeoPackage, compressé en 7z \citep{arcepdoc}.
+
+Quatre opérateurs couvrent La Réunion : Orange (code \texttt{OF}), SRR (\texttt{SRR}), Telco OI (\texttt{TELC}) et ZEOP (\texttt{ZEOP}). Les cartes 4G sont publiées tous les trimestres, les cartes 2G et 3G deux fois par an. Le contenu des fichiers est encadré par la décision n\textsuperscript{o}~2024-1220 de l'Arcep \citep{arcep2024decision}.
+
+\subsection{Ce que contient un fichier}
+
+Un fichier contient quelques lignes seulement, une par niveau de couverture, chacune portant un multipolygone qui regroupe des dizaines de milliers de morceaux. Les champs utiles sont l'opérateur, la date de fin du trimestre, la technologie, l'usage et le niveau. Les coordonnées sont projetées dans le système officiel du territoire : RGR92 / UTM zone 40S (EPSG:2975) pour La Réunion, Lambert-93 (EPSG:2154) pour la métropole.
+
+\begin{table}[htbp]\centering\small
+\caption{Les trois niveaux de couverture publiés pour l'internet mobile \citep{arcep2024cp, arcepdoc}. L'absence de polygone signifie « pas de couverture ».}
+\begin{tabularx}{\linewidth}{@{}lY@{}}
+\toprule
+Niveau & Définition de l'Arcep \\
+\midrule
+Très bonne couverture (TBC) & échanges de données possibles à l'extérieur et, dans la plupart des cas, à l'intérieur des bâtiments \\
+Bonne couverture (BC) & possibles à l'extérieur dans la plupart des cas, à l'intérieur dans certains cas seulement \\
+Couverture limitée (CL) & possibles à l'extérieur dans la plupart des cas, probablement pas à l'intérieur \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Ces définitions ont une conséquence qu'on utilise plus loin. Ce qui sépare deux niveaux voisins, c'est en substance la capacité du signal à entrer dans les bâtiments, soit un écart de l'ordre de l'affaiblissement à l'entrée des bâtiments, qui va typiquement d'une dizaine à quelques dizaines de décibels selon le type de construction \citep{itup2109}. Passer de la très bonne couverture à l'absence de couverture revient donc à perdre plusieurs fois cet écart.
+
+\subsection{Où la couverture est-elle «mesurée» ?}
+
+C'est la première question qu'on s'est posée en équipe, et la réponse change la lecture de toutes les anomalies : la couverture n'est pas mesurée en un point de l'espace, elle est simulée pour un usager au sol. Les opérateurs calculent la propagation du signal en tenant compte « notamment [du] relief et [de] la végétation, [de] la présence d'immeubles et autres obstacles » \citep{arcep_guide_protocoles}. Les niveaux sont ensuite définis par les conditions dans lesquelles l'Arcep les vérifie sur le terrain : la couverture limitée correspond à des tests faits à l'extérieur des bâtiments, dans des conditions d'usage piéton ; pour la bonne et la très bonne couverture, on ajoute au téléphone un atténuateur de 10~dB puis de 20~dB, qui simule la perte subie à l'intérieur d'un bâtiment. Une carte est jugée fiable si au moins 95~\% des tests réussissent dans la zone contrôlée \citep{arcep_guide_protocoles}, seuil porté à 98~\% pour les cartes récentes \citep{arcep2024cp}.
+
+Deux conséquences pour nous. D'abord, les niveaux sont des paliers de puissance reçue au niveau du sol, environ 10~dB chacun : c'est ce qui justifie de parler de «saut» entre niveaux voisins. Ensuite, puisque la simulation tient compte des immeubles et du relief, une couverture découpée en ville ou à l'ombre d'une crête peut être parfaitement normale. C'est ce qui nous a conduits à regarder le terrain autour de chaque anomalie (section~\ref{explicables}).
+
+\subsection{Ce qu'on a vu en ouvrant les fichiers}
+
+Avant de calculer quoi que ce soit, on a regardé les coordonnées des polygones de la 4G de ZEOP. Trois constats ont orienté toute la suite.
+
+\begin{enumerate}
+  \item \textbf{Les contours sont des escaliers.} Sur \NbSegments{} segments, \PartAxes~\% sont parfaitement horizontaux ou verticaux, et \PartGrille~\% des \NbSommets{} sommets tombent exactement sur une grille de \ResolutionNative~m alignée sur les coordonnées. Les polygones publiés sont donc un raster de \ResolutionNative~m qui a été vectorisé.
+  \item \textbf{Beaucoup de « polygones » font un pixel.} Sur \NbPolygones{} polygones, \NbMonopixels{} font exactement 100~m², c'est-à-dire un seul pixel, et l'ensemble compte \NbTrousPoly{} trous.
+  \item \textbf{Les segments non alignés sont sur la côte.} Les quelques longs segments en diagonale (\SegDiagLongs{} au-delà de 250~m) suivent tous le trait de côte : la couverture a été découpée par une limite terre-mer vectorielle.
+\end{enumerate}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.92\linewidth]{escaliers}
+\caption{À gauche, le contour d'un polygone sur la grille de 10~m : il suit exactement les cases. À droite, la longueur des segments de contour d'un extrait de 30~km sur 25~km : des pics à 10, 20, 30~m, et presque rien entre.}
+\end{figure}
+
+Le premier constat a été décisif. Un polygone, dans ces fichiers, n'est pas un objet radio : c'est l'ensemble des pixels contigus d'un même niveau. Calculer la compacité ou l'élongation de chaque polygone, comme on l'avait prévu dans notre note de cadrage, aurait mélangé des objets sans rapport, d'un pixel isolé à une vallée entière. On a donc décidé de travailler directement sur le raster reconstitué.
+
+\subsection{Les fichiers utilisés}
+
+Les expériences de ce dossier portent sur La Réunion, qui a l'avantage d'être un territoire complet de taille raisonnable (environ 2\,500~km² de terre) avec un relief très marqué, donc un cas difficile.
+
+\begin{table}[htbp]\centering\small
+\caption{Fichiers utilisés.}
+\input{tables/fichiers}
+\end{table}

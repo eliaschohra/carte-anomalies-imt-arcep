@@ -1,0 +1,224 @@
+% Guide d'installation de l'outil, équipe 81.
+% Compilation : XeLaTeX (polices IBM Plex fournies dans polices/).
+%   latexmk guide.tex      ou      xelatex guide.tex (deux fois)
+% Sur Overleaf : Menu > Compiler > XeLaTeX.
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\setmainfont{PlexSerif}[Path=polices/, Extension=.ttf, UprightFont=*-Regular, ItalicFont=*-Italic, BoldFont=*-SemiBold, Scale=0.94]
+\setsansfont{PlexSans}[Path=polices/, Extension=.ttf, UprightFont=*-Regular, ItalicFont=*-Italic, BoldFont=*-SemiBold]
+\setmonofont{PlexMono}[Path=polices/, Extension=.ttf, UprightFont=*-Regular, BoldFont=*-SemiBold, Scale=0.86]
+\usepackage{polyglossia}
+\setmainlanguage{french}
+
+\usepackage[a4paper,margin=2.1cm,top=2cm,bottom=2.2cm]{geometry}
+\usepackage{xcolor}
+\definecolor{petrole}{HTML}{206068}
+\definecolor{encre}{HTML}{1F2A2C}
+\definecolor{encredeux}{HTML}{4B5759}
+\definecolor{encretrois}{HTML}{6F7A7C}
+\definecolor{orange}{HTML}{E07A2C}
+\definecolor{fond}{HTML}{F3F4F2}
+\color{encre}
+\usepackage{caption}
+\captionsetup{font={footnotesize,sf}, labelfont={sf,color=petrole}, labelsep=period, justification=raggedright, singlelinecheck=false, skip=4pt}
+\usepackage{enumitem}
+\setlist{itemsep=1pt,topsep=3pt,leftmargin=1.3em}
+\usepackage[verbose=silent,expansion=false]{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+
+% Titres sobres, comme dans la note d'avancement.
+\usepackage{titlesec}
+\usepackage{needspace}
+\titleformat{\section}{\sffamily\large\bfseries\color{encre}}{\color{petrole}\thesection}{0.7em}{}
+\titleformat{\subsection}{\sffamily\normalsize\bfseries\color{encre}}{}{0em}{}
+\titlespacing*{\section}{0pt}{14pt}{5pt}
+\titlespacing*{\subsection}{0pt}{9pt}{3pt}
+\setcounter{secnumdepth}{1}
+\usepackage{etoolbox}
+\pretocmd{\section}{\par\Needspace{10\baselineskip}}{}{}
+\pretocmd{\subsection}{\par\Needspace{5\baselineskip}}{}{}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4.5pt}
+\linespread{1.06}
+\setlength{\emergencystretch}{3em}
+
+\pagestyle{plain}
+\makeatletter
+\renewcommand{\@oddfoot}{\hfil{\sffamily\scriptsize\color{encretrois}\thepage}\hfil}
+\let\@evenfoot\@oddfoot
+\makeatother
+
+\usepackage[hidelinks]{hyperref}
+\urlstyle{tt}
+
+% Commandes à recopier : un filet pétrole à gauche, un fond très clair.
+\usepackage{fancyvrb}
+\usepackage{mdframed}
+\mdfdefinestyle{commande}{linewidth=1.6pt, linecolor=petrole, topline=false, bottomline=false, rightline=false, backgroundcolor=fond, innerleftmargin=8pt, innerrightmargin=6pt, innertopmargin=5pt, innerbottommargin=5pt, skipabove=5pt, skipbelow=6pt}
+\newenvironment{commandes}{\VerbatimEnvironment\begin{mdframed}[style=commande]\begin{Verbatim}[fontsize=\small]}{\end{Verbatim}\end{mdframed}}
+\newcommand{\fichier}[1]{\texttt{\small\detokenize{#1}}}
+
+\begin{document}
+
+{\sffamily\small\color{encretrois}Projet commande entreprise n\textsuperscript{o}~81, IMT Atlantique, pour l'Arcep\hfill novembre 2026}\par\vspace{8pt}
+{\sffamily\Large\bfseries\color{encre}Détection d'anomalies sur les cartes de couverture mobile}\par\vspace{2pt}
+{\sffamily\normalsize\color{encredeux}Guide d'installation de l'outil, version de mi-projet}\par\vspace{4pt}
+{\sffamily\footnotesize\color{encretrois}Mohamed-Amine Benabdallah, Elias Chohra, Lola Lenée, Maxence Lepetit, Benoît Lot, Quentin Mourier, Alexis Pujol}\par\vspace{10pt}
+
+Ce guide explique comment faire tourner l'outil, soit sur un ordinateur personnel, soit sur un serveur pour qu'il soit accessible à plusieurs personnes par une simple adresse web. Il reprend la partie installation du fichier \fichier{README.md} livré avec le code.
+
+\section{Avant de commencer}
+
+L'outil est une application web écrite en Python. Le calcul (lecture des cartes, mailles, critères, détecteurs) se fait dans le package \fichier{carto_anomalies} ; le serveur web Flask le met à disposition d'une page qui s'ouvre dans le navigateur et dessine la carte avec MapLibre. Le même code tourne sur un ordinateur et sur un serveur.
+
+\begin{table}[htbp]\centering\small
+\caption{Les deux façons de faire tourner l'outil.}
+\begin{tabularx}{\linewidth}{@{}l>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+ & Sur un ordinateur & Sur un serveur \\
+\midrule
+Pour qui & une personne qui veut tester ou analyser une carte & une équipe, sans rien installer chez chacun \\
+Ce qu'il faut & Python 3.11 ou plus récent & une machine Ubuntu 24.04, son adresse IP, sa clé SSH \\
+Adresse & \fichier{http://127.0.0.1:8050} & \fichier{https://<ip>.sslip.io}, ou un nom de domaine \\
+Durée & quelques minutes au premier lancement & une vingtaine de minutes, plus le calcul en arrière-plan \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Dans les deux cas, il n'y a ni clé d'API, ni base de données, ni compte à créer : les fonds de carte, les photos aériennes, le bâti et le relief viennent de la Géoplateforme de l'IGN, en accès libre, et les cartes de couverture de \url{https://data.arcep.fr}.
+
+\section{Lancer l'outil sur un ordinateur}
+
+Il faut Python 3.11 ou plus récent. Sous macOS, le \fichier{python3} du système est souvent trop ancien : installez une version récente depuis \url{https://www.python.org/downloads/}.
+
+Sous Windows, double-cliquez sur \fichier{lancer.bat}. Sous macOS, double-cliquez sur \fichier{lancer.command}, ou, dans un terminal ouvert dans le dossier du projet :
+\begin{commandes}
+bash lancer.sh
+\end{commandes}
+
+Le premier lancement crée un environnement Python dans le dossier \fichier{.venv} du projet et y installe les paquets (geopandas, scikit-learn, Flask\ldots), ce qui prend quelques minutes. Rien n'est installé ailleurs sur l'ordinateur : pour tout effacer, il suffit de supprimer ce dossier. Les lancements suivants sont immédiats, et le navigateur s'ouvre tout seul sur \url{http://127.0.0.1:8050}.
+
+Le dossier \fichier{donnees/} est vide au départ, parce que les cartes sont trop lourdes pour être livrées avec le code. Dans l'outil, le bouton « Importer » accepte un fichier \fichier{.gpkg} ou \fichier{.7z}, ou directement le lien d'une carte sur \url{https://data.arcep.fr/mobile/couvertures_theoriques/}.
+
+\subsection{En cas de problème}
+
+\begin{itemize}
+  \item « Il faut Python 3.11 ou plus récent » : installez Python depuis python.org, puis relancez.
+  \item Le port 8050 est déjà utilisé : \fichier{python -m carto_anomalies.app --port 8060}.
+  \item Une installation interrompue : supprimez le dossier \fichier{.venv} et relancez.
+  \item Le rapport PDF des anomalies demande une distribution LaTeX avec \fichier{xelatex}. Sans elle, l'outil peut produire le rapport en LaTeX, à compiler par exemple sur Overleaf.
+\end{itemize}
+
+\section{Installer l'outil sur un serveur}
+
+Il vous faut une machine sous Ubuntu 24.04, avec au moins 4~Go de mémoire, et 12~Go pour analyser en direct une carte régionale entière ; son adresse IP publique, notée \fichier{<IP_DU_SERVEUR>} ; et la clé SSH qui y donne accès, notée \fichier{ma-cle.key}. Nous utilisons une machine virtuelle Oracle Cloud à deux cœurs ARM et 12~Go de mémoire ; la section~\ref{sec:vm} résume sa création.
+
+\begin{figure}[htbp]\centering
+\begin{tikzpicture}[font=\sffamily\footnotesize, >={Stealth[length=5pt]},
+  boite/.style={draw=petrole, rounded corners=2pt, fill=fond, align=center, inner sep=5pt, minimum height=1cm},
+  ext/.style={draw=encretrois!70, dashed, rounded corners=2pt, align=center, inner sep=5pt, minimum height=1cm}]
+\node[boite] (nav) {Navigateur\\\scriptsize carte MapLibre};
+\node[boite, right=0.9cm of nav] (caddy) {Caddy\\\scriptsize HTTPS automatique};
+\node[boite, right=0.9cm of caddy] (app) {Application Python\\\scriptsize Flask, gunicorn};
+\node[boite, right=0.9cm of app] (don) {Cartes et analyses\\\scriptsize sur le disque};
+\node[ext, below=0.8cm of don] (arcep) {data.arcep.fr\\\scriptsize cartes de couverture};
+\node[ext, below=0.8cm of nav] (ign) {Géoplateforme IGN\\\scriptsize fonds, bâti, relief};
+\draw[->, petrole] (nav) -- (caddy);
+\draw[->, petrole] (caddy) -- (app);
+\draw[<->, petrole] (app) -- (don);
+\draw[->, encretrois] (arcep) -- (app);
+\draw[->, encretrois] (ign) -- (nav);
+\draw[->, encretrois] (ign.east) -- (app.south west);
+\node[draw=encretrois!50, rounded corners=3pt, fit=(caddy)(app)(don), inner sep=7pt, label={[font=\sffamily\scriptsize, text=encretrois]above:Serveur Ubuntu 24.04}] {};
+\end{tikzpicture}
+\caption{Ce que le script d'installation met en place. Seul le serveur fait les calculs ; le navigateur affiche les tuiles qu'il demande.}
+\end{figure}
+
+\subsection{Préparer la clé}
+
+OpenSSH refuse une clé lisible par d'autres comptes que le vôtre. Une fois pour toutes, dans le dossier de la clé :
+\begin{commandes}
+# macOS ou Linux
+chmod 600 ma-cle.key
+# Windows, dans PowerShell
+icacls .\ma-cle.key /inheritance:r
+icacls .\ma-cle.key /grant:r "$($env:USERNAME):(R)"
+\end{commandes}
+
+\subsection{Envoyer le projet et lancer l'installation}
+
+Depuis votre ordinateur, dans le dossier qui contient la clé et l'archive du projet, \fichier{carte-anomalies.zip} :
+\begin{commandes}
+scp -i ma-cle.key carte-anomalies.zip ubuntu@<IP_DU_SERVEUR>:~
+ssh -i ma-cle.key ubuntu@<IP_DU_SERVEUR>
+\end{commandes}
+À la première connexion, répondez \fichier{yes}. Vous êtes alors sur le serveur :
+\begin{commandes}
+sudo apt-get update && sudo apt-get install -y unzip
+unzip -q carte-anomalies.zip
+sudo bash carte-anomalies/deploiement/installer.sh
+\end{commandes}
+
+Le script fait tout, dans l'ordre : il installe Python, le serveur web Caddy et 7-Zip ; copie le projet dans \fichier{/opt/carto/projet} ; crée l'environnement Python ; télécharge les cartes de La Réunion sur data.arcep.fr ; déclare l'outil comme un service qui démarre avec la machine et redémarre après une panne ; ouvre les ports 80 et 443. À la fin, il affiche l'adresse du site.
+
+Sans nom de domaine, l'adresse est de la forme \fichier{https://<ip-avec-des-tirets>.sslip.io} : ce service fait correspondre ce nom à l'adresse IP, ce qui suffit à Caddy pour obtenir un certificat HTTPS. Avec un nom de domaine qui pointe vers la machine, donnez-le au script :
+\begin{commandes}
+sudo bash carte-anomalies/deploiement/installer.sh outil.exemple.fr
+\end{commandes}
+
+Le site est en ligne tout de suite. Le script lance ensuite en arrière-plan le calcul complet des analyses (de 10 à 30 minutes), qui se suit avec \fichier{sudo journalctl -u carto-calcul -f} ; \fichier{Ctrl+C} quitte le suivi sans arrêter le calcul.
+
+\section{L'accès au site}
+
+Dans cette version, tout le site est en accès libre : l'outil, les pages du projet, le code et les rapports. Une protection par identifiant existe et se réactive en une commande, sur le serveur :
+\begin{commandes}
+sudo bash carte-anomalies/deploiement/installer.sh \
+     --sans-calcul --admin IDENTIFIANT:MOTDEPASSE
+\end{commandes}
+L'outil reste alors ouvert à tous, et le reste du site demande l'identifiant. Le mot de passe n'est écrit nulle part en clair : le serveur n'en garde qu'un hachage, dans \fichier{/opt/carto/admin.env}, lisible par l'administrateur seulement. Pour changer de mot de passe, on relance la même commande ; pour tout rouvrir, on remplace \fichier{--admin ...} par \fichier{--sans-mot-de-passe}.
+
+\section{Mettre à jour et surveiller}
+
+Une mise à jour consiste à envoyer la nouvelle version et à relancer le script. Les cartes et les analyses déjà présentes sur le serveur sont gardées :
+\begin{commandes}
+scp -i ma-cle.key carte-anomalies.zip ubuntu@<IP_DU_SERVEUR>:~
+ssh -i ma-cle.key ubuntu@<IP_DU_SERVEUR>
+rm -rf carte-anomalies && unzip -q carte-anomalies.zip
+sudo bash carte-anomalies/deploiement/installer.sh --sans-calcul
+\end{commandes}
+Retirez \fichier{--sans-calcul} si la mise à jour touche aux critères ou au score. Le site redémarre en une dizaine de secondes.
+
+\begin{table}[htbp]\centering\small
+\caption{Commandes utiles sur le serveur.}
+\begin{tabularx}{\linewidth}{@{}>{\ttfamily\small}l>{\raggedright\arraybackslash}X@{}}
+\toprule
+\normalfont\sffamily Commande & \sffamily Effet \\
+\midrule
+sudo systemctl status carto & l'état du site \\
+sudo journalctl -u carto -f & le journal du site en direct, chaque visite et chaque erreur \\
+sudo systemctl restart carto & redémarrer le site (les analyses terminées sont gardées) \\
+sudo systemctl start carto-calcul & relancer le calcul complet des analyses \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Calculer la France entière}
+
+Une carte de la métropole (plus de 300~Mo) ne s'analyse pas d'un bloc : le serveur la calcule une fois, par tuiles de 25~km, puis l'outil l'ouvre en quelques secondes. Le plus simple est de passer par l'outil : à l'ouverture d'une carte nationale, le bloc « France entière » de l'onglet Analyse donne, pour chaque taille de mailles, la durée du calcul et la mémoire nécessaire, et un bouton pour le lancer en arrière-plan. Pour la métropole, des mailles de 1\,000~m sont conseillées ; le calcul dure environ une heure sur une machine à deux cœurs, et il reprend où il s'était arrêté s'il est interrompu. Le fichier \fichier{deploiement/README.md} donne la commande équivalente pour un terminal.
+
+\section{Créer la machine virtuelle}\label{sec:vm}
+
+N'importe quelle machine Ubuntu 24.04 convient. Sur Oracle Cloud, menu Compute, Instances, Create instance :
+\begin{itemize}
+  \item image Canonical Ubuntu 24.04, et non la version Minimal ;
+  \item forme Ampere VM.Standard.A1.Flex, avec 2 cœurs et 12~Go de mémoire ;
+  \item un réseau avec un sous-réseau public et une adresse IPv4 publique ;
+  \item pour la clé SSH, « Generate a key pair for me », puis enregistrer la clé privée : c'est le seul accès à la machine.
+\end{itemize}
+Il faut ensuite autoriser le web dans le réseau d'Oracle : page de l'instance, sous-réseau, Security Lists, Default Security List, Add Ingress Rules, avec deux règles TCP depuis \fichier{0.0.0.0/0}, sur les ports 80 et 443. Le pare-feu interne de la machine est ouvert par le script d'installation.
+
+\end{document}

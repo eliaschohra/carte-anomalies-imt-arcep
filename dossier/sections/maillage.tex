@@ -1,0 +1,84 @@
+\section{Le maillage}\label{sec:maillage}
+
+\subsection{Pourquoi mailler}
+
+Un score d'anomalie n'a de sens que rapporté à une unité. Le choix de cette unité n'est pas neutre : en géographie, on sait depuis les travaux d'Openshaw que les résultats d'une analyse spatiale changent avec la taille et le découpage des zones utilisées, c'est le problème de l'unité spatiale modifiable \citep{openshaw1984}. Plutôt que de subir ce problème, on en a fait un réglage : le maillage fixe la résolution à laquelle on compare les zones entre elles, et on peut le faire varier pour vérifier que les conclusions tiennent.
+
+Le maillage apporte trois choses. D'abord, toutes les mailles ont la même surface, condition pour que leurs descripteurs soient comparables dans un modèle non supervisé. Ensuite, il permet de régler la précision de l'analyse selon la zone étudiée : des mailles de quelques centaines de mètres pour une île, plus grandes pour une région entière. Enfin, il donne aux équipes métier une unité de lecture simple, qu'on peut colorer, trier et exporter.
+
+\subsection{Pourquoi des hexagones}
+
+On a comparé trois découpages : des carrés, des hexagones, et un maillage adaptatif de type quadtree, où les mailles se subdivisent là où la couverture change. Le quadtree économise des mailles, mais elles n'ont plus la même surface, ce qui fausse la comparaison ; on l'a écarté. Entre carrés et hexagones, la littérature en écologie donne plusieurs arguments en faveur des hexagones \citep{birch2007} :
+\begin{itemize}
+  \item chaque hexagone a six voisins, tous à la même distance de son centre, alors qu'un carré a quatre voisins par les côtés et quatre par les coins, à des distances différentes. La comparaison avec le voisinage, qui sert pour le critère d'écart, est donc plus homogène ;
+  \item à surface égale, c'est la forme de pavage la plus compacte, donc celle dont le bord est le plus court : une frontière de couverture a moins de chances d'être coupée artificiellement par le bord d'une maille ;
+  \item les hexagones n'ont pas de direction privilégiée de type nord-sud ou est-ouest. C'est important ici, puisque l'un de nos critères cherche justement des frontières alignées sur ces axes.
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.48\linewidth]{mailles_carrees}\hfill
+\includegraphics[width=0.48\linewidth]{mailles_hexagones}
+\caption{Qualité moyenne par maille sur un extrait du centre-sud de l'île, en carrés de 500~m (à gauche) et en hexagones de 500~m de pas (à droite).}
+\end{figure}
+
+On utilise des hexagones à sommet plat, repérés par des coordonnées axiales $(q, r)$ \citep{redblob}. Pour un hexagone de rayon $a$ (distance du centre à un sommet), le centre de la maille $(q, r)$ est en
+\begin{equation}
+x = \tfrac{3}{2}\,a\,q, \qquad y = \sqrt{3}\,a\left(r + \tfrac{q}{2}\right),
+\end{equation}
+et un point $(x, y)$ appartient à la maille obtenue en arrondissant
+\begin{equation}
+q = \frac{2x}{3a}, \qquad r = \frac{-x + \sqrt{3}\,y}{3a}
+\end{equation}
+à l'hexagone le plus proche (arrondi en coordonnées cubiques). Ce calcul est vectorisé sur tous les pixels à la fois, ce qui permet d'affecter les 37 millions de pixels de La Réunion à leur maille en une fraction de seconde. Dans la suite, on appelle \emph{pas} la distance entre les centres de deux mailles voisines, $p = \sqrt{3}\,a$ ; l'aire d'une maille vaut $p^2\sqrt{3}/2$.
+
+L'outil propose aussi des mailles carrées, à la demande de l'équipe métier, pour qui une grille en lignes et colonnes est plus familière. Tout le calcul est identique ; seul change le voisinage, de huit mailles au lieu de six, ce qui rend l'écart au voisinage un peu moins homogène. L'hexagone reste le réglage par défaut.
+
+\subsection{Choisir la taille}
+
+Deux contraintes s'opposent. Des mailles trop petites contiennent trop peu de pixels : les proportions calculées deviennent bruitées, et un défaut de quelques centaines de mètres est coupé entre plusieurs mailles. Des mailles trop grandes localisent mal : le défaut est signalé, mais dans une grande surface qu'il faut ensuite inspecter. La taille est fixée à 500~m, quelle que soit la surface analysée : c'est la largeur d'un hexagone d'un côté plat à l'autre (577~m d'une pointe à l'autre), soit 21,7~ha et environ 2\,200 pixels de 10~m par maille. Une première version choisissait la taille pour obtenir environ 12\,000 mailles dans la zone ; sur la France entière, cette règle donnait des mailles de plusieurs kilomètres, qui noyaient les défauts. Avec une taille fixe, une anomalie de 300~m pèse autant à Paris qu'à La Réunion, et les résultats de deux zones se comparent.
+
+Pour vérifier cette règle, on a fait varier le pas de 250 à 1\,500~m et mesuré la part des 50 objets d'anomalie les plus rares qui tombent dans une maille signalée. Ces objets sont calculés sur le raster, indépendamment du maillage, ce qui en fait une référence commune à toutes les tailles.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.8\linewidth]{e4_maillage}
+\caption{Effet du pas du maillage. La courbe du haut donne la part des 50 objets d'anomalie les plus rares captés par une maille signalée (score $\geq 0{,}9$), celle du bas la part des mailles signalées.}
+\label{fig:maillage}
+\end{figure}
+
+\begin{table}[htbp]\centering\small
+\caption{Sensibilité au pas du maillage sur la 4G de ZEOP.}
+\input{tables/maillage}
+\end{table}
+
+Avec les critères révisés, le résultat (figure~\ref{fig:maillage}) ne se lit pas comme on l'attendait. La capture des objets rares reste élevée à toutes les tailles : \CaptDeuxCentCinquante~\% à 250~m, où un défaut est parfois partagé entre deux ou trois mailles, \CaptAuto~\% à \PasAuto~m et \CaptMilleCinqCents~\% à 1\,500~m. Ce qui change avec la taille, c'est la surface à inspecter : les mailles signalées couvrent \SurfDeuxCentCinquante~km² à 250~m, \SurfAuto~km² à \PasAuto~m et \SurfMilleCinqCents~km² à 1\,500~m. Une grande maille trouve le défaut, mais oblige à le chercher dans une surface de près de deux kilomètres carrés. Le pas de 500~m est ici le plus petit qui capte tous les objets rares : c'est en ce sens que le maillage règle la précision de l'analyse, et c'est pour cela qu'il reste réglable dans l'outil.
+
+\subsection{La France entière}
+
+À 10~m, la France métropolitaine compte plus de 5 milliards de pixels : le raster ne tient pas en mémoire d'un seul bloc. On garde pourtant exactement le même calcul, sur une grille de 10~m et avec des mailles de taille fixe, en le découpant en tuiles de 25~km. Chaque tuile est calculée avec une marge de 3~km, pour que ses mailles du bord voient leurs voisines, et ne garde que les mailles dont le centre est dans la tuile. Toutes les tuiles partagent le même maillage (même origine) : les hexagones se raccordent exactement d'une tuile à l'autre. La mer et l'étranger sont repérés sur un aperçu national à 100~m, puisqu'une tuile seule ne voit pas la côte. Les mailles de toutes les tuiles sont ensuite notées ensemble par les trois détecteurs, comme pour une petite carte.
+
+Sur La Réunion, le calcul par tuiles de 20~km redonne le même raster qu'un calcul d'un bloc (6 pixels différents sur 36 millions) et retrouve 143 des 153 mailles signalées ; les autres sont décalées d'une maille, parce que le maillage n'a pas la même origine.
+
+En métropole, le pixel des cartes de l'opérateur ne fait pas 10~m mais environ 42 sur 61~m, et il est légèrement tourné par rapport aux axes de la projection. Une maille de 500~m n'en contient qu'environ 85, trop peu pour que les proportions soient stables ; on conseille donc des mailles de 1\,000~m pour la France entière, soit environ 340 pixels d'origine par maille et 640\,000 mailles pour la métropole. Le temps de calcul dépend peu de la taille des mailles, puisque presque tout le temps sert à parcourir les pixels ; c'est la mémoire qui limite les petites tailles.
+
+\subsection{Ce que le maillage ne fait pas}
+
+Le maillage sert à lire, comparer et prioriser. Il ne sert pas à localiser précisément le défaut : c'est le rôle des objets d'anomalie, calculés au pixel près. Dans l'outil, on voit les deux niveaux ensemble : la maille indique où regarder, l'objet montre exactement quoi.
+
+Il ne sert pas non plus à compter. En analysant la même carte avec des mailles de tailles différentes, le nombre de mailles signalées change, alors que le nombre de défauts réels, mesurés au pixel, ne change presque pas (tableau ci-dessous). Une frontière droite de 1,5~km tombe dans une seule maille de 1\,000~m mais traverse trois mailles de 500~m ; et le score est relatif, chaque maille étant comparée aux autres mailles de la même carte. Dire « tant de km² d'anomalies » n'a donc pas de sens : la bonne unité de compte est le défaut.
+
+\begin{table}[htbp]\centering\small
+\caption{La 4G de ZEOP, île entière, analysée avec cinq tailles de mailles (réglages par défaut).}
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+Mailles & Nombre & Signalées ($\geq 0{,}9$) & Surface signalée & Défauts sur l'île \\
+\midrule
+250~m & 46\,408 & 169 & 9~km² & 111 \\
+350~m & 23\,702 & 151 & 16~km² & 111 \\
+500~m & 11\,641 & 153 & 33~km² & 110 \\
+750~m & 5\,186 & 132 & 64~km² & 110 \\
+1\,000~m & 2\,933 & 122 & 106~km² & 110 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Sur une ville comme Paris, l'écart est plus fort, jusqu'à doubler. Les anomalies y sont surtout du morcellement : ce n'est pas un défaut précis qui tombe dans une maille, mais toute la ville qui découpe la couverture en confettis, puisque la simulation tient compte des immeubles. Dans une grande maille, tout est morcelé et peu de mailles ressortent ; dans une petite, l'écart entre deux quartiers suffit à passer le seuil.

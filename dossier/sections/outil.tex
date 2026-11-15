@@ -1,0 +1,67 @@
+\section{L'outil}\label{sec:outil}
+
+\subsection{Ouvrir une carte}
+
+L'outil s'utilise dans un navigateur. À l'ouverture, il montre la carte de référence telle qu'elle est publiée : la couverture déclarée, au pixel près, sans maille ni anomalie. Un bouton « Lancer l'analyse » calcule ensuite les mailles, le score et les objets d'anomalie ; pour une carte déjà préparée sur le serveur, le résultat s'affiche aussitôt. On peut choisir une autre carte parmi celles du serveur, en déposer une (jusqu'à 2~Go), ou coller le lien d'un fichier de data.arcep.fr : le serveur le télécharge lui-même, sans passer par le poste de l'utilisateur.
+
+On analyse toute la carte ou une région, sélectionnée au rectangle, au lasso ou au polygone ; la surface de la sélection s'affiche pendant le tracé. La date de la carte (fin du trimestre) reste affichée en haut de la carte, et un menu passe d'un trimestre à l'autre pour le même opérateur et la même technologie. Avant le lancement, l'outil annonce la durée du calcul ; un calcul trop long peut être arrêté.
+
+Une carte nationale s'ouvre de la même façon : sa couverture s'affiche tout de suite, lue dans le découpage en tuiles fait sur le serveur. Une région se calcule à la demande, sans lire tout le fichier. Pour la France entière, le bloc « France entière » de l'onglet Analyse liste les tailles de mailles : celles qui sont déjà calculées s'ouvrent en quelques secondes, et pour les autres il indique la durée du calcul et la mémoire nécessaire avant de le lancer en arrière-plan.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{outil_reunion.jpg}
+\caption{L'outil sur la carte 4G de ZEOP, île entière : la couverture déclarée et les mailles signalées. À gauche, les outils de sélection et les calques ; à droite, le volet d'analyse.}
+\end{figure}
+
+\subsection{La carte}
+
+Après l'analyse, les mailles sont colorées selon la part de chaque niveau de couverture. Les mailles signalées passent de l'ocre au cramoisi quand le score monte, et au vert quand le terrain les explique ; celles qui restent sans explication clignotent, ce qu'on peut couper. En zoomant, les aplats s'effacent et l'on voit les pixels de 10~m eux-mêmes, servis en tuiles calculées à la demande, sur lesquels les objets d'anomalie tombent exactement. Chaque niveau de couverture peut être affiché seul.
+
+Le fond de carte peut être le plan, la photo aérienne ou l'estompage du relief de l'IGN. Le fond photo est, par défaut, le millésime de photo aérienne le plus proche de la date de la carte : on voit le terrain tel qu'il était quand la couverture a été calculée. Un menu permet de choisir une autre année, ou la photo la plus récente ; l'année affichée est rappelée en haut de la carte.
+
+\subsection{Le volet de droite}
+
+Il se replie pour laisser toute la place à la carte, et compte quatre onglets.
+\begin{itemize}
+  \item \emph{Analyse} : forme et taille des mailles, seuil de score, et, si on le souhaite, les seuils de chaque type d'anomalie, avec pour chacun ce qu'on gagne et ce qu'on perd en le baissant ou en le montant. Un bouton remet tout aux valeurs par défaut, un autre relance l'analyse. Avant le lancement, l'outil affiche le temps de calcul estimé pour la zone et la taille de mailles choisies, recalé sur la durée des dernières analyses du serveur.
+  \item \emph{Score} : poids des critères et des détecteurs, règles d'explication par le terrain, et résumé de la zone type par type.
+  \item \emph{Anomalies} : la liste des mailles signalées ou des objets d'anomalie, du plus suspect au moins suspect, filtrable par type. Un champ « Aller à la maille n° » ouvre directement une maille par son numéro, celui qui figure dans le détail, dans l'export Excel et dans le rapport PDF.
+  \item \emph{Détail} : pour une maille, le score et l'avis des trois détecteurs, l'explication par le terrain s'il y en a une (bâti, relief), les objets d'anomalie mesurés et dessinés sur la carte, la vue au pixel près à côté de la photo aérienne, et les critères classés par poids avec une phrase pour chacun.
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\includegraphics[height=6.4cm]{panneau_detail.jpg}\hspace{1.2em}
+\includegraphics[height=6.4cm]{panneau_seuils.jpg}
+\caption{Le volet. À gauche, le détail d'une maille : son score, son rang, la phrase d'explication et l'objet trouvé. À droite, l'onglet Analyse, avec la date de la carte, le maillage et les seuils.}
+\end{figure}
+
+\subsection{Les exports}
+
+Le bouton « Exporter » propose quatre formats.
+\begin{itemize}
+  \item \emph{Excel} : un classeur pour l'équipe de l'Arcep. Chaque feuille commence par le titre de la carte (opérateur, technologie, trimestre, territoire) et rappelle la zone analysée, la taille des mailles et la date d'export. Il contient une feuille « Anomalies » (une ligne par maille signalée, dans l'ordre du classement : numéro, score, type, explication par le terrain, phrase d'explication, objet principal, coordonnées GPS, composition de la couverture, lien vers la photo aérienne sur Géoportail et lien qui rouvre l'endroit dans l'outil), une feuille « Objets » (chaque objet d'anomalie avec sa mesure et sa rareté) et une feuille « Réglages » (la carte et les réglages qui ont produit la liste). Les colonnes sont filtrables.
+  \item \emph{GeoPackage} : les mailles avec toutes leurs valeurs, à ouvrir dans QGIS.
+  \item \emph{CSV} : le même tableau, trié par score.
+  \item \emph{Rapport} : les 30 ou 100 mailles les plus suspectes, deux par page. Une première page résume l'analyse (carte, nombre de mailles signalées, part par type) avec une vue de toute la zone où les mailles détaillées sont numérotées ; suit un sommaire. Pour chaque maille : son numéro, son rang, son score et ses coordonnées GPS, puis la couverture au pixel près avec les pixels en cause en orange, la photo aérienne de l'IGN et le relief, ombré et avec ses courbes de niveau ; enfin ce qu'on mesure et la piste à vérifier. Le rapport est livré en PDF, ou en LaTeX avec ses images et ses polices pour être repris et complété.
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{export_excel.jpg}
+\caption{Les premières lignes de la feuille « Anomalies » de l'export Excel, sur la 4G de ZEOP (quelques colonnes). Le lien « ouvrir » affiche la photo aérienne de la maille sur Géoportail.}
+\end{figure}
+
+\subsection{Les derniers rapports}
+
+La page « Derniers rapports » du site rassemble les documents remis à l'Arcep, du plus récent au plus ancien, à ouvrir directement dans le navigateur.
+
+\subsection{Hébergement}
+
+L'outil est hébergé sur une machine virtuelle Oracle Cloud : un processeur ARM à deux cœurs, 12~Go de mémoire et environ 47~Go de disque, sous Linux Ubuntu 24.04. Le serveur web Caddy reçoit les visites et obtient tout seul un certificat HTTPS ; derrière lui, l'application Python tourne comme un service du système, qui redémarre de lui-même après une panne. Les analyses terminées sont gardées sur le disque, et retrouvées après un redémarrage.
+
+Les fonds de carte, les bâtiments et les altitudes viennent de la Géoplateforme de l'IGN, qui ne demande aucune clé d'accès \citep{ign_geoplateforme}. Le bâti et le relief d'une carte sont téléchargés une fois, puis gardés sur le serveur. L'analyse complète de chaque carte publiée est calculée une fois à l'avance, et s'affiche dès qu'on lance l'analyse avec les réglages par défaut. Une carte déposée, une région sélectionnée ou un changement de réglage déclenchent un calcul à la demande.
+
+Toute l'installation tient dans un seul script, qui fonctionne sur n'importe quel serveur Ubuntu : il installe Python et Caddy, télécharge les cartes de La Réunion sur data.arcep.fr, déclare les services et ouvre le pare-feu. La mise à jour consiste à envoyer la nouvelle version sur la machine et à relancer ce script ; les cartes et les résultats déjà calculés sont conservés. L'outil peut aussi tourner sur un ordinateur personnel, sans serveur. Le guide d'installation, livré avec le code, décrit les deux cas.
+
+\subsection{Outils utilisés}
+
+Le calcul repose sur Python, NumPy, SciPy, Shapely, GeoPandas, pyogrio, pyproj et scikit-learn ; l'export Excel sur openpyxl ; le rapport sur XeLaTeX. L'interface utilise MapLibre GL pour la carte et KaTeX pour les formules.
