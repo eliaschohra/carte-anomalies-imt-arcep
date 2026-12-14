@@ -21,9 +21,9 @@
   }
  },
  "e1": {
-  "pente": -0.43817053917054105,
-  "raison": 0.6452157389172252,
-  "attendu_250m": 4.3713012072345965,
+  "pente": -0.43817053917054094,
+  "raison": 0.6452157389172253,
+  "attendu_250m": 4.371301207234599,
   "observe_250m": 46,
   "total": 983542
  },
@@ -34,7 +34,7 @@
    "detectes": 29,
    "bien_types": 29,
    "objet_trouve": 29,
-   "rang_median_pct": 0.37800687285223367
+   "rang_median_pct": 0.3651202749140893
   },
   "Bande": {
    "type": "Bande fine",
@@ -47,10 +47,10 @@
   "Coupure": {
    "type": "Discontinuité rectiligne",
    "n": 30,
-   "detectes": 26,
-   "bien_types": 26,
-   "objet_trouve": 26,
-   "rang_median_pct": 1.129725085910653
+   "detectes": 28,
+   "bien_types": 28,
+   "objet_trouve": 28,
+   "rang_median_pct": 0.665807560137457
   },
   "Rupture": {
    "type": "Transition brutale",
@@ -58,156 +58,156 @@
    "detectes": 30,
    "bien_types": 27,
    "objet_trouve": 30,
-   "rang_median_pct": 0.3865979381443299
+   "rang_median_pct": 0.37371134020618557
   }
  },
  "e3": {
   "top_k": 115,
   "jaccard_graines": [
-   0.9827586206896551,
-   0.9827586206896551,
-   0.9827586206896551,
-   0.9827586206896551,
-   1.0,
-   0.9827586206896551,
-   0.9827586206896551,
-   0.9827586206896551,
-   0.9827586206896551,
-   0.9827586206896551
-  ],
-  "jaccard_bootstrap": [
-   0.9491525423728814,
-   0.9327731092436975,
+   0.9658119658119658,
    0.9827586206896551,
    0.9491525423728814,
-   0.9491525423728814,
-   0.9327731092436975,
+   0.9166666666666666,
+   0.9827586206896551,
+   0.9827586206896551,
    0.9658119658119658,
    0.9658119658119658,
-   0.9658119658119658,
+   0.9827586206896551,
    0.9658119658119658
   ],
+  "jaccard_bootstrap": [
+   0.9327731092436975,
+   0.9327731092436975,
+   0.9827586206896551,
+   0.9491525423728814,
+   0.9008264462809917,
+   0.9327731092436975,
+   0.9327731092436975,
+   0.9491525423728814,
+   0.9327731092436975,
+   0.8852459016393442
+  ],
   "spearman_bootstrap": [
-   0.9791957227555455,
-   0.9766143128204517,
-   0.9777540753500497,
-   0.9781564886268369,
-   0.9720928647168344,
-   0.9790058510947599,
-   0.9775493959471894,
-   0.9774538838359244,
-   0.9774512838717524,
-   0.9785255976792927
+   0.9772292047952064,
+   0.9766963142983706,
+   0.9766628593617942,
+   0.9756105742403863,
+   0.9700018489459562,
+   0.9774140830117458,
+   0.9753172033788834,
+   0.9768347074757296,
+   0.9768825545568105,
+   0.9759562940328806
   ]
  },
  "e5": {
   "spearman": [
    [
-    0.9999999999999998,
-    0.2222320752676399,
-    0.6467043098743248
-   ],
-   [
-    0.22223207526763986,
     1.0,
-    0.3464390667878773
+    0.2366057922949535,
+    0.6692844885591407
    ],
    [
-    0.6467043098743247,
-    0.3464390667878773,
+    0.2366057922949535,
+    1.0,
+    0.356029706984412
+   ],
+   [
+    0.6692844885591407,
+    0.35602970698441194,
     1.0
    ]
   ],
   "recouvrement_top5": {
-   "ECOD / Isolation Forest": 0.29238754325259514,
-   "ECOD / kNN": 0.6176470588235294,
-   "Isolation Forest / kNN": 0.6608996539792388
+   "ECOD / Isolation Forest": 0.3096885813148789,
+   "ECOD / kNN": 0.6418685121107266,
+   "Isolation Forest / kNN": 0.657439446366782
   },
   "consensus_anomalies": [
    0,
    0,
    0,
-   153
+   165
   ]
  },
  "e6": [
   {
    "retire": "aucun",
    "rang_median_pct": {
-    "Trou": 0.37800687285223367,
+    "Trou": 0.3651202749140893,
     "Bande": 0.15893470790378006,
-    "Coupure": 1.1211340206185567,
-    "Rupture": 0.28350515463917525
+    "Coupure": 0.665807560137457,
+    "Rupture": 0.24914089347079035
    },
    "jaccard_top1": 1.0
   },
   {
    "retire": "transitions_brutales",
    "rang_median_pct": {
-    "Trou": 0.3264604810996563,
+    "Trou": 0.2706185567010309,
     "Bande": 0.12457044673539518,
-    "Coupure": 1.2414089347079038,
-    "Rupture": 1.3015463917525771
+    "Coupure": 0.6958762886597938,
+    "Rupture": 1.4347079037800687
    },
    "jaccard_top1": 0.9827586206896551
   },
   {
    "retire": "densite_frontieres",
    "rang_median_pct": {
-    "Trou": 0.3350515463917526,
-    "Bande": 0.1331615120274914,
-    "Coupure": 0.5884879725085911,
-    "Rupture": 0.2233676975945017
+    "Trou": 0.33075601374570446,
+    "Bande": 0.14175257731958765,
+    "Coupure": 0.4596219931271478,
+    "Rupture": 0.2190721649484536
    },
-   "jaccard_top1": 0.6788321167883211
+   "jaccard_top1": 0.6546762589928058
   },
   {
    "retire": "micro_zones",
    "rang_median_pct": {
-    "Trou": 0.274914089347079,
+    "Trou": 0.2147766323024055,
     "Bande": 0.09020618556701031,
-    "Coupure": 0.8290378006872853,
-    "Rupture": 0.16323024054982818
+    "Coupure": 0.4939862542955326,
+    "Rupture": 0.12027491408934708
    },
    "jaccard_top1": 0.45569620253164556
   },
   {
    "retire": "zones_isolees",
    "rang_median_pct": {
-    "Trou": 19.445876288659793,
+    "Trou": 21.610824742268044,
     "Bande": 0.12457044673539518,
-    "Coupure": 1.1211340206185567,
-    "Rupture": 0.7431271477663229
+    "Coupure": 0.5369415807560137,
+    "Rupture": 0.8204467353951891
    },
-   "jaccard_top1": 0.8110236220472441
+   "jaccard_top1": 0.796875
   },
   {
    "retire": "bandes_fines",
    "rang_median_pct": {
-    "Trou": 0.24054982817869416,
-    "Bande": 44.28264604810997,
-    "Coupure": 0.7689003436426117,
-    "Rupture": 0.3436426116838488
+    "Trou": 0.2233676975945017,
+    "Bande": 44.574742268041234,
+    "Coupure": 0.4553264604810996,
+    "Rupture": 0.4123711340206186
    },
-   "jaccard_top1": 0.42857142857142855
+   "jaccard_top1": 0.45569620253164556
   },
   {
    "retire": "bords_rectilignes",
    "rang_median_pct": {
-    "Trou": 0.4510309278350515,
+    "Trou": 0.4381443298969072,
     "Bande": 0.15893470790378006,
-    "Coupure": 62.90807560137457,
-    "Rupture": 0.30498281786941583
+    "Coupure": 63.144329896907216,
+    "Rupture": 0.2706185567010309
    },
-   "jaccard_top1": 0.9827586206896551
+   "jaccard_top1": 0.9658119658119658
   },
   {
    "retire": "ecart_voisinage",
    "rang_median_pct": {
-    "Trou": 0.4166666666666667,
-    "Bande": 0.15463917525773196,
-    "Coupure": 1.292955326460481,
-    "Rupture": 0.2963917525773196
+    "Trou": 0.37800687285223367,
+    "Bande": 0.15034364261168384,
+    "Coupure": 0.6701030927835052,
+    "Rupture": 0.25773195876288657
    },
    "jaccard_top1": 0.9827586206896551
   }
@@ -217,64 +217,247 @@
    "pas": 250,
    "mailles": 46408,
    "px_par_maille": 541.2658773652742,
-   "capture_top50": 0.96,
-   "part_signalee": 0.0036956854512453802,
-   "surface_signalee_km2": 9.147393327473134,
-   "duree_s": 36.9
+   "capture_top50": 0.82,
+   "part_signalee": 0.0038050252574952435,
+   "surface_signalee_km2": 9.41802626615577,
+   "duree_s": 36.6
   },
   {
    "pas": 350,
    "mailles": 23702,
    "px_par_maille": 1060.8811196359372,
-   "capture_top50": 0.98,
-   "part_signalee": 0.006440880395836888,
-   "surface_signalee_km2": 16.01930490650265,
-   "duree_s": 31.9
+   "capture_top50": 0.88,
+   "part_signalee": 0.006739464255246545,
+   "surface_signalee_km2": 16.761921690247807,
+   "duree_s": 35.1
   },
   {
    "pas": 500,
    "mailles": 11641,
    "px_par_maille": 2165.0635094610966,
    "capture_top50": 1.0,
-   "part_signalee": 0.013234149295043681,
-   "surface_signalee_km2": 33.12547169475478,
-   "duree_s": 30.8
+   "part_signalee": 0.014272121788772598,
+   "surface_signalee_km2": 35.723547906108095,
+   "duree_s": 34.4
   },
   {
    "pas": 700,
    "mailles": 5955,
    "px_par_maille": 4243.524478543749,
    "capture_top50": 1.0,
-   "part_signalee": 0.02291491154170177,
-   "surface_signalee_km2": 57.71193290819498,
-   "duree_s": 31.1
+   "part_signalee": 0.02325189553496209,
+   "surface_signalee_km2": 58.56063780390374,
+   "duree_s": 34.6
   },
   {
    "pas": 1000,
    "mailles": 2933,
    "px_par_maille": 8660.254037844386,
-   "capture_top50": 0.94,
-   "part_signalee": 0.041666666666666664,
-   "surface_signalee_km2": 105.65509926170151,
-   "duree_s": 27.7
+   "capture_top50": 0.92,
+   "part_signalee": 0.04234972677595628,
+   "surface_signalee_km2": 107.38715006927039,
+   "duree_s": 34.0
   },
   {
    "pas": 1500,
    "mailles": 1310,
    "px_par_maille": 19485.571585149868,
-   "capture_top50": 0.78,
-   "part_signalee": 0.059541984732824425,
-   "surface_signalee_km2": 151.98745836416896,
-   "duree_s": 27.9
+   "capture_top50": 0.94,
+   "part_signalee": 0.05801526717557252,
+   "surface_signalee_km2": 148.09034404713898,
+   "duree_s": 34.2
   }
  ],
  "objets_resume": {
+  "Discontinuité rectiligne": 11,
   "Zone isolée": 28,
   "Bande fine": 79,
-  "Transition brutale": 3
+  "Transition brutale": 3,
+  "Morcellement": 53
  },
- "e7": [],
+ "e7": [
+  {
+   "fichier": "2025_T4_couv_974_ZEOP_4G_data.gpkg",
+   "attributs": {
+    "operateur_commercial": "ZEOP",
+    "techno": "4G",
+    "usage": "data",
+    "date": "2025-12-31",
+    "dept": "974"
+   },
+   "par_type": {
+    "Discontinuité rectiligne": {
+     "objets": 11,
+     "retrouves": 10
+    },
+    "Zone isolée": {
+     "objets": 28,
+     "retrouves": 28
+    },
+    "Bande fine": {
+     "objets": 79,
+     "retrouves": 74
+    },
+    "Transition brutale": {
+     "objets": 3,
+     "retrouves": 1
+    },
+    "Morcellement": {
+     "objets": 53,
+     "retrouves": 50
+    }
+   }
+  },
+  {
+   "fichier": "2026_T1_couv_974_ZEOP_4G_data.gpkg",
+   "attributs": {
+    "operateur_commercial": "ZEOP",
+    "techno": "4G",
+    "usage": "data",
+    "date": "2026-03-31",
+    "dept": "974"
+   },
+   "par_type": {
+    "Discontinuité rectiligne": {
+     "objets": 11,
+     "retrouves": 10
+    },
+    "Zone isolée": {
+     "objets": 28,
+     "retrouves": 28
+    },
+    "Bande fine": {
+     "objets": 79,
+     "retrouves": 75
+    },
+    "Transition brutale": {
+     "objets": 3,
+     "retrouves": 1
+    },
+    "Morcellement": {
+     "objets": 53,
+     "retrouves": 50
+    }
+   }
+  },
+  {
+   "fichier": "2026_T2_couv_974_OF_4G_data.gpkg",
+   "attributs": {
+    "operateur_commercial": "OF",
+    "techno": "4G",
+    "usage": "data",
+    "date": "2026-06-30",
+    "dept": "974"
+   },
+   "par_type": {
+    "Discontinuité rectiligne": {
+     "objets": 11,
+     "retrouves": 0
+    },
+    "Zone isolée": {
+     "objets": 28,
+     "retrouves": 9
+    },
+    "Bande fine": {
+     "objets": 79,
+     "retrouves": 7
+    },
+    "Transition brutale": {
+     "objets": 3,
+     "retrouves": 0
+    },
+    "Morcellement": {
+     "objets": 53,
+     "retrouves": 1
+    }
+   }
+  },
+  {
+   "fichier": "2026_T2_couv_974_SRR_4G_data.gpkg",
+   "attributs": {
+    "operateur_commercial": "SRR",
+    "techno": "4G",
+    "usage": "data",
+    "date": "2026-06-30",
+    "dept": "974"
+   },
+   "par_type": {
+    "Discontinuité rectiligne": {
+     "objets": 11,
+     "retrouves": 0
+    },
+    "Zone isolée": {
+     "objets": 28,
+     "retrouves": 4
+    },
+    "Bande fine": {
+     "objets": 79,
+     "retrouves": 10
+    },
+    "Transition brutale": {
+     "objets": 3,
+     "retrouves": 0
+    },
+    "Morcellement": {
+     "objets": 53,
+     "retrouves": 2
+    }
+   }
+  },
+  {
+   "fichier": "2026_T2_couv_974_TELC_4G_data.gpkg",
+   "attributs": {
+    "operateur_commercial": "TELC",
+    "techno": "4G",
+    "usage": "data",
+    "date": "2026-06-30",
+    "dept": "974"
+   },
+   "par_type": {
+    "Discontinuité rectiligne": {
+     "objets": 11,
+     "retrouves": 0
+    },
+    "Zone isolée": {
+     "objets": 28,
+     "retrouves": 4
+    },
+    "Bande fine": {
+     "objets": 79,
+     "retrouves": 6
+    },
+    "Transition brutale": {
+     "objets": 3,
+     "retrouves": 0
+    },
+    "Morcellement": {
+     "objets": 53,
+     "retrouves": 1
+    }
+   }
+  }
+ ],
  "e8": [
+  {
+   "fichier": "exemple_discontinuite_1",
+   "type": "Discontinuité rectiligne",
+   "texte": "Frontière droite de 660 m, orientée est-ouest, entre très bonne couverture au nord et bonne couverture au sud. Sur les 983 542 frontières droites de la zone, 1 est au moins aussi longue.",
+   "lon": 55.51940028657767,
+   "lat": -21.15527985184353,
+   "rarete": 1.0167333982687063e-06,
+   "maille": 5450,
+   "score_maille": 0.9951143234796986
+  },
+  {
+   "fichier": "exemple_discontinuite_2",
+   "type": "Discontinuité rectiligne",
+   "texte": "Frontière droite de 963 m, orientée est-ouest et inclinée de 9.6°, entre pas de couverture au nord et couverture limitée au sud. Aucune des 983 542 frontières droites d'un seul tenant de la zone n'est aussi longue : celle-ci est faite de morceaux alignés, comme le dessinent les limites de calcul sur une grille inclinée.",
+   "lon": 55.7143389080219,
+   "lat": -21.201951859590462,
+   "rarete": 1.0167333982687063e-06,
+   "maille": 10221,
+   "score_maille": 0.9883280724783234
+  },
   {
    "fichier": "exemple_zone_1",
    "type": "Zone isolée",
@@ -283,7 +466,7 @@
    "lat": -21.04642774578793,
    "rarete": 1.2383440862878159e-05,
    "maille": 7486,
-   "score_maille": 0.9999317911740069
+   "score_maille": 0.9999538043384484
   },
   {
    "fichier": "exemple_zone_2",
@@ -293,7 +476,7 @@
    "lat": -21.1433367905269,
    "rarete": 7.430064517726895e-05,
    "maille": 10730,
-   "score_maille": 0.9999585952360097
+   "score_maille": 0.9999672252021974
   },
   {
    "fichier": "exemple_bande_1",
@@ -303,7 +486,7 @@
    "lat": -20.897491486619945,
    "rarete": 9.890022944853232e-05,
    "maille": 6989,
-   "score_maille": 0.9999999999780558
+   "score_maille": 0.999999999988838
   },
   {
    "fichier": "exemple_bande_2",
@@ -313,7 +496,7 @@
    "lat": -21.199465269648492,
    "rarete": 0.0001582403671176517,
    "maille": 9988,
-   "score_maille": 0.9999999999823651
+   "score_maille": 0.9999999999932618
   },
   {
    "fichier": "exemple_transition_1",
@@ -323,7 +506,7 @@
    "lat": -21.27077747043623,
    "rarete": 0.1,
    "maille": 7759,
-   "score_maille": 0.8030509098692573
+   "score_maille": 0.9987385548009409
   },
   {
    "fichier": "exemple_transition_2",
@@ -333,16 +516,18 @@
    "lat": -21.223200247536933,
    "rarete": 0.2,
    "maille": 8401,
-   "score_maille": 0.929558830790659
+   "score_maille": 0.9052004095937853
   }
  ],
  "objets": {
+  "Discontinuité rectiligne": 11,
   "Zone isolée": 28,
   "Bande fine": 79,
-  "Transition brutale": 3
+  "Transition brutale": 3,
+  "Morcellement": 53
  },
  "contexte": [
   "densite_frontieres"
  ],
- "duree_totale_s": 403.5
+ "duree_totale_s": 504.9
 }

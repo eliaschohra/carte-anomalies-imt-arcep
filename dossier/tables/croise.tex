@@ -1,1 +1,23 @@
-Cette comparaison se fait avec les cartes des autres opérateurs et des trimestres précédents, données à la commande \texttt{python -m carto\_anomalies.experiences} par l'option \texttt{-{}-references}. Sur le serveur, elle est refaite à chaque recalcul avec les cartes de La Réunion qu'il a téléchargées.
+Une anomalie peut venir du terrain ou du calcul. Si elle vient du terrain (une falaise, un ravin), les autres opérateurs, qui simulent la même géographie, devraient montrer la même configuration au même endroit. Si elle vient de la chaîne de calcul de ZEOP, elle devrait lui être propre, et persister d'un trimestre à l'autre tant que cette chaîne ne change pas. Pour chaque objet d'anomalie de ZEOP, on cherche la même configuration de pixels dans les autres cartes, rastérisées sur la même grille ; un objet est retrouvé si au moins 80~\% de ses pixels (ou de sa frontière) sont identiques.
+
+\begin{table}[htbp]\centering\small
+\caption{Part des objets d'anomalie de ZEOP (4G, 2026 T2) retrouvés à l'identique dans les autres cartes.}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Carte de référence & Rectiligne & Zone isolée & Bande fine & Transition \\
+\midrule
+ZEOP 4G, 2025-12-31 & 91~\% & 100~\% & 94~\% & 33~\% \\
+ZEOP 4G, 2026-03-31 & 91~\% & 100~\% & 95~\% & 33~\% \\
+OF 4G, 2026-06-30 & 0~\% & 32~\% & 9~\% & 0~\% \\
+SRR 4G, 2026-06-30 & 0~\% & 14~\% & 13~\% & 0~\% \\
+TELC 4G, 2026-06-30 & 0~\% & 14~\% & 8~\% & 0~\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.92\linewidth]{e7_croise}
+\caption{Part des objets d'anomalie de ZEOP retrouvés dans chaque carte de référence.}
+\end{figure}
+
+\input{tables/croise_commentaire}
