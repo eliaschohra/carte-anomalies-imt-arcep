@@ -48,6 +48,8 @@ Avant de calculer quoi que ce soit, on a regardé les coordonnées des polygones
 
 Le premier constat a été décisif. Un polygone, dans ces fichiers, n'est pas un objet radio : c'est l'ensemble des pixels contigus d'un même niveau. Calculer la compacité ou l'élongation de chaque polygone, comme on l'avait prévu dans notre note de cadrage, aurait mélangé des objets sans rapport, d'un pixel isolé à une vallée entière. On a donc décidé de travailler directement sur le raster reconstitué.
 
+Les cartes de métropole, ouvertes plus tard, suivent la même logique avec une grille différente : leurs pixels ne sont pas des carrés de 10~m en Lambert-93, mais des cases de 2,03 secondes d'arc en longitude et en latitude, soit environ 43~m sur 62~m, qui apparaissent légèrement tournées une fois projetées. L'outil retrouve cette grille d'origine à partir des sommets des polygones, carte par carte ; il calcule toujours à 10~m, mais dessine les pixels et mesure la largeur des bandes fines dans les unités de la carte d'origine.
+
 \subsection{Les fichiers utilisés}
 
 Les expériences de ce dossier portent sur La Réunion, qui a l'avantage d'être un territoire complet de taille raisonnable (environ 2\,500~km² de terre) avec un relief très marqué, donc un cas difficile.

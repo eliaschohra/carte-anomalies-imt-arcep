@@ -8,7 +8,8 @@
 2. précalcule l'analyse de chaque carte, ses comparaisons avec les autres
    cartes du même territoire et de la même technologie, et son contexte
    (bâti et relief de l'IGN, téléchargés une fois) ;
-3. relance les expériences sur la carte de référence ;
+3. relance les expériences sur la carte de référence, en la comparant aux
+   autres opérateurs et aux trimestres précédents ;
 4. reconstruit le dossier PDF et les pages du site.
 """
 
@@ -39,8 +40,9 @@ def main():
         except ImportError:
             print("py7zr absent : décompressez", archive.name, "à la main (ou pip install py7zr)")
     ref = DONNEES / REFERENCE
+    autres = sorted(f for f in DONNEES.glob("*_couv_974_*_4G_data.gpkg") if f.name != REFERENCE)
     lancer("-m", "carto_anomalies.precalcul", DONNEES, "--refaire", "--contexte")
-    lancer("-m", "carto_anomalies.experiences", ref, "--sortie", "resultats", "--figures", "dossier/figures")
+    lancer("-m", "carto_anomalies.experiences", ref, "--sortie", "resultats", "--figures", "dossier/figures", "--references", *autres)
     lancer("outils/construire.py")
 
 

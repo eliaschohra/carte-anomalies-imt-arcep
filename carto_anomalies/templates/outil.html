@@ -4,7 +4,7 @@
 <link rel="stylesheet" href="/static/vendor/maplibre-gl.css">
 <link rel="stylesheet" href="{{ v('style.css') }}">
 {% endblock %}
-{% block classe %}app{% if not connecte %} public{% endif %}{% endblock %}
+{% block classe %}app{% endblock %}
 {% block corps %}
 <main class="corps">
   <nav class="outils" aria-label="Outils de sélection">
@@ -50,6 +50,7 @@
         <label for="sel-millesime">Date de la photo aérienne</label>
         <select id="sel-millesime" title="Année de la photo aérienne affichée en fond"></select>
         <p class="photo-note" id="photo-note"></p>
+        <p class="photo-note discret">Photo prise 3 semestres avant la date de la carte : selon l'Arcep, les données d'une carte sont recueillies environ deux semestres avant la date affichée.</p>
       </div>
       <div class="couches-corps" id="couches-corps">
       <label class="coche"><input type="checkbox" id="c-couverture" checked> Couverture déclarée</label>
@@ -65,7 +66,6 @@
       <div class="legende">
         <div class="leg-ligne"><span>Score</span><b class="rampe"></b></div>
         <div class="leg-ech"><span id="leg-seuil">0,90</span><span>1,00</span></div>
-        <div class="leg-ligne"><span>Explicable</span><b class="rampe vert"></b></div>
       </div>
       </div>
     </div>
@@ -99,6 +99,7 @@
           <a id="export-xlsx" href="#">Anomalies en Excel (.xlsx)</a>
           <a id="export-gpkg" href="#">Mailles en GeoPackage (QGIS)</a>
           <a id="export-csv" href="#">Tableau CSV trié par score</a>
+          <a href="/api/avis.csv">Avis des experts, toutes cartes (CSV, pour entraîner un modèle)</a>
           <a class="export-rapport" href="#" data-n="30" data-format="latex">Rapport LaTeX, 30 anomalies (.zip)</a>
           <a class="export-rapport" href="#" data-n="100" data-format="latex">Rapport LaTeX, 100 anomalies (.zip)</a>
           <a class="export-rapport" href="#" data-n="30" data-format="pdf">Rapport PDF compilé, 30 anomalies</a>
@@ -110,14 +111,19 @@
       <button role="tab" class="onglet" data-onglet="score">Score</button>
       <button role="tab" class="onglet" data-onglet="anomalies">Anomalies <span class="compte" id="compte-anomalies"></span></button>
       <button role="tab" class="onglet" data-onglet="detail">Détail</button>
+      <button role="tab" class="onglet" data-onglet="avis" title="Tous les avis donnés par les experts, toutes cartes">Avis <span class="compte-avis" id="compte-avis"></span></button>
     </div>
 
     <div class="page-volet" data-page="analyse">
       <div class="bloc" id="bloc-fichier"><h2>Carte</h2><p class="vide">Aucune carte ouverte.</p></div>
-      <div class="bloc" id="bloc-national" hidden>
-        <h2>France entière : taille des mailles et durées</h2>
-        <div id="nat-contenu"><p class="discret">Lecture des tailles déjà calculées…</p></div>
-      </div>
+      <details class="bloc bloc-france" id="bloc-national" hidden>
+        <summary class="france-tete">
+          <svg class="france-icone" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l3.2 2.3 3.6-.4.9 3.4 2.8 2.4-1.6 3.2.8 3.6-3.4 1.4-1.6 3.3-3.6-.6L10 21.5l-2.6-2.6-3.6-.3-.4-3.6L1.5 12.6 3.6 9.7 3 6.2l3.5-1.2L8.4 2z"/></svg>
+          <span class="france-texte"><b>Charger la France entière</b><small id="nat-sous-titre">Choisir la taille des mailles</small></span>
+          <svg class="france-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </summary>
+        <div id="nat-contenu" class="france-contenu"><p class="discret">Lecture des tailles déjà calculées…</p></div>
+      </details>
       <div class="bloc">
         <h2>Zone à analyser</h2>
         <p id="selection-texte" class="discret">Toute la carte. Pour une région, dessinez un rectangle, un lasso ou un polygone avec les outils à gauche de la carte.</p>
@@ -140,25 +146,68 @@
             <input id="pas" type="number" min="100" max="20000" step="50" value="500"> <span class="unite">m</span>
             <button class="lien-bouton" id="pas-defaut" type="button" hidden title="Remettre la largeur conseillée">Revenir à 500 m (conseillé)</button>
           </div>
-          <div class="schema-maille" aria-hidden="true">
+          <div class="maille-explic"><div class="schema-maille" aria-hidden="true">
             <!-- Hexagone régulier à côté plat : hauteur 80 (côté plat à côté plat), largeur 80 x 2/√3 = 92,4 (pointe à pointe). -->
             <svg viewBox="0 0 96.4 84"><polygon points="25.1,2 71.3,2 94.4,42 71.3,82 25.1,82 2,42"/><line x1="48.2" y1="2" x2="48.2" y2="82" class="cote"/><line x1="2" y1="42" x2="94.4" y2="42" class="pointe"/></svg>
           </div>
-          <p class="aide garder" id="pas-aide">500 m d'un côté plat à l'autre (trait plein), 577 m d'une pointe à l'autre (pointillé), 21,7 ha par maille. Même taille quelle que soit la zone analysée, de la commune à la France entière.</p>
+          <p class="aide garder" id="pas-aide">500 m d'un côté plat à l'autre (trait plein), 577 m d'une pointe à l'autre (pointillé), 21,7 ha par maille. Même taille quelle que soit la zone analysée, de la commune à la France entière.</p></div>
           <p class="estimation" id="pas-temps" hidden></p>
         </div>
       </div>
-      <div class="bloc">
-        <h2>Seuils</h2>
+      <div class="bloc" id="bloc-reglages">
+        <h2>Réglages de détection <a class="lien-code" href="/anomalies#sec:reglages" target="_blank">ce que règlent les seuils</a></h2>
+        <div class="champ presets" id="presets">
+          <label for="preset">Préréglage</label>
+          <div class="ligne-champ preset-ligne">
+            <select id="preset"><option value="">Par défaut</option></select>
+            <span class="preset-admin" id="preset-admin" hidden>
+              <button class="btn petit" id="preset-nouveau" type="button" title="Enregistrer les réglages actuels sous un nouveau nom">+ Nouveau</button>
+              <button class="btn petit" id="preset-modifier" type="button" title="Renommer ce préréglage ou changer son texte">Renommer</button>
+              <button class="btn petit" id="preset-supprimer" type="button" data-texte="Supprimer">Supprimer</button>
+            </span>
+          </div>
+          <p class="aide garder" id="preset-info"></p>
+          <div class="preset-modifs" id="preset-modifs" hidden>
+            <p class="preset-modifs-titre" id="preset-modifs-titre"></p>
+            <ul class="preset-diff" id="preset-diff"></ul>
+            <div class="ligne-boutons">
+              <button class="btn petit plein" type="button" id="preset-maj">Enregistrer dans ce préréglage…</button>
+              <button class="btn petit" type="button" id="preset-copie">Enregistrer comme nouveau…</button>
+              <button class="btn petit" type="button" id="preset-revenir">Annuler mes changements</button>
+            </div>
+          </div>
+          <form class="preset-form" id="preset-form" hidden>
+            <p class="preset-form-titre" id="preset-form-titre">Nouveau préréglage</p>
+            <ul class="preset-diff" id="preset-form-diff"></ul>
+            <input id="preset-nom" type="text" maxlength="60" placeholder="Nom, par exemple « Strict » ou « Ville »" required>
+            <textarea id="preset-desc" rows="3" maxlength="1200" placeholder="À quoi il sert, pourquoi ces valeurs (facultatif mais conseillé)"></textarea>
+            <input id="preset-auteur" type="text" maxlength="40" placeholder="Qui enregistre ? (prénom, gardé dans l'historique)">
+            <p class="aide garder" id="preset-form-aide">Sont enregistrés : les seuils (curseurs ci-dessous), les poids des critères (onglet Score) et le score de signalement. La version précédente reste dans l'historique.</p>
+            <div class="ligne-boutons"><button class="btn petit plein" type="submit" id="preset-enregistrer">Confirmer l'enregistrement</button><button class="btn petit" type="button" id="preset-annuler">Annuler</button></div>
+          </form>
+          <p class="preset-ok" id="preset-ok" hidden></p>
+          <details class="preset-histo" id="preset-histo" hidden>
+            <summary id="preset-histo-titre">Versions précédentes</summary>
+            <p class="aide garder">« Charger » met ces valeurs dans les curseurs sans rien enregistrer : regardez le résultat, puis enregistrez si c'est la bonne.</p>
+            <ol id="preset-versions"></ol>
+          </details>
+          <details class="preset-histo" id="preset-corbeille" hidden>
+            <summary id="preset-corbeille-titre">Préréglages supprimés</summary>
+            <ol id="preset-supprimes"></ol>
+          </details>
+        </div>
         <div class="champ">
           <label for="seuil">Score à partir duquel une maille est suspecte <output id="seuil-val">0,90</output></label>
           <input id="seuil" type="range" min="0.5" max="0.99" step="0.01" value="0.9">
           <p class="aide">Change seulement l'affichage, sans recalcul.</p>
         </div>
-        <label class="coche"><input type="checkbox" id="regler"> Régler les seuils type par type</label>
-        <div id="reglages" hidden></div>
-        <label class="coche"><input type="checkbox" id="exterieur" checked> Ignorer la mer et l'extérieur de la zone</label>
-        <label class="coche" id="ligne-controle"><input type="checkbox" id="controle"> Contrôle par défauts injectés <span class="discret">(double le temps)</span></label>
+        <details class="plus-reglages" id="plus-reglages">
+          <summary>Seuils type par type et options <span class="discret" id="plus-reglages-etat"></span></summary>
+          <label class="coche"><input type="checkbox" id="regler"> Régler les seuils type par type</label>
+          <div id="reglages" hidden></div>
+          <label class="coche"><input type="checkbox" id="exterieur" checked> Ignorer la mer et l'extérieur de la zone</label>
+          <label class="coche" id="ligne-controle"><input type="checkbox" id="controle"> Contrôle par défauts injectés <span class="discret">(double le temps)</span></label>
+        </details>
         <p class="aide garder" id="etat-reglages"></p>
         <p class="estimation" id="estimation" hidden></p>
         <button class="btn plein large" id="btn-analyser" disabled>Lancer l'analyse</button>
@@ -170,17 +219,46 @@
         <ol class="etapes" id="prog-etapes"></ol>
         <button class="btn" id="btn-arreter" hidden>Arrêter ce calcul</button>
       </div>
+      <div class="bloc" id="bloc-resume" hidden></div>
+      <details class="bloc bloc-antennes" id="bloc-antennes">
+        <summary><span class="titre-antennes"><i class="tri-antenne" aria-hidden="true"></i>Antennes des opérateurs</span> <span class="discret">sites 4G et 5G déclarés à l'Arcep</span></summary>
+        <p class="aide">Chaque trimestre, les opérateurs déclarent à l'Arcep leurs sites (pylônes, toits) et les technologies installées. Une donnée réelle, à côté de la carte simulée : une très bonne couverture loin de toute antenne, ou un trou à son pied, méritent un coup d'œil.</p>
+        <div class="ligne-champ">
+          <label class="champ-court">Source <select id="ant-trim"></select></label>
+          <button class="btn" id="ant-charger" type="button">Afficher</button>
+        </div>
+        <details class="ant-import">
+          <summary>Importer un calque d'antennes</summary>
+          <p class="aide garder">CSV, TXT, Excel, ODS, GeoJSON, GeoPackage, KML ou KMZ, Shapefile en .zip. Il faut une position (longitude et latitude, ou x et y en Lambert-93 ou UTM) ; l'opérateur et la technologie (4G, 5G) sont lus s'ils existent. Le calque reste sur le serveur pour toute l'équipe.</p>
+          <div class="ligne-champ"><input type="file" id="ant-fichier" accept=".csv,.txt,.tsv,.geojson,.json,.gpkg,.kml,.kmz,.zip,.xlsx,.xls,.ods"><button class="btn petit" id="ant-importer" type="button">Importer</button></div>
+          <div id="ant-imports"></div>
+        </details>
+        <p class="aide garder" id="ant-etat"></p>
+        <div id="ant-reglages" hidden>
+          <div class="segment segment-petit" id="ant-techno">
+            <button data-techno="4g" class="actif" type="button">4G</button>
+            <button data-techno="5g" type="button">5G</button>
+            <button data-techno="5g_3500" type="button" title="5G en 3,5 GHz, la bande des hauts débits">5G 3,5 GHz</button>
+            <button data-techno="tous" type="button">Tous</button>
+          </div>
+          <div id="ant-ops" class="ant-ops"></div>
+        </div>
+      </details>
       {% if connecte %}
-      <div class="bloc" id="bloc-serveur">
-        <h2>Calculs sur le serveur <span class="discret">équipe</span></h2>
+      <details class="bloc bloc-repli" id="bloc-serveur">
+        <summary><b>Calculs sur le serveur</b> <span class="discret" id="srv-resume">équipe</span></summary>
         <div id="srv-contenu" class="srv-contenu">Chargement…</div>
         <div class="srv-actions">
           <button class="btn" id="srv-tout-arreter">Tout arrêter</button>
           <button class="btn" id="srv-redemarrer" title="Si un calcul ne s'arrête pas : relance l'application (les analyses ouvertes sont oubliées)">Forcer le redémarrage</button>
         </div>
-      </div>
+      </details>
+      {% else %}
+      <details class="bloc bloc-repli" id="bloc-serveur" data-invite="1">
+        <summary><b>Calculs sur le serveur</b> <span class="discret">équipe</span></summary>
+        <p class="aide garder">Voir les calculs en cours, les arrêter ou forcer le redémarrage si l'un d'eux bloque le site : <a href="/connexion?suite=/outil">connectez-vous avec l'identifiant de l'équipe</a>.</p>
+      </details>
       {% endif %}
-      <div class="bloc" id="bloc-resume" hidden></div>
     </div>
 
     <div class="page-volet" data-page="score" hidden>
@@ -192,17 +270,18 @@
         <h2>Poids des critères</h2>
         <div id="poids-criteres"></div>
       </div>
-      <div class="bloc">
-        <h2>Poids des détecteurs</h2>
+      <details class="bloc bloc-repli">
+        <summary><b>Poids des détecteurs</b> <span class="discret">ECOD, Isolation Forest, kNN : avancé</span></summary>
+        <p class="aide garder">Par défaut, les trois détecteurs comptent autant : leurs avis se compensent (voir la page Détecteurs). À ne changer que pour comparer leurs résultats.</p>
         <div id="poids-modeles"></div>
-      </div>
+      </details>
       <div class="bloc">
-        <h2>Explication par le terrain <a class="lien-code" href="/anomalies#explicables" target="_blank">principe</a></h2>
-        <p class="aide garder" id="ctx-etat">Le bâti (BD TOPO) et le relief (RGE ALTI) de l'IGN permettent de repérer les anomalies qui ont une cause plausible sur le terrain.</p>
+        <h2>Terrain : bâti et relief <a class="lien-code" href="/anomalies#explicables" target="_blank">sources</a></h2>
+        <p class="aide garder" id="ctx-etat">Le bâti (BD TOPO) et le relief (RGE ALTI) de l'IGN s'affichent dans le détail de chaque maille, à titre d'information : ils ne changent plus le score (on perdait de vraies anomalies).</p>
         <button class="btn" id="btn-contexte" type="button">Analyser le bâti et le relief</button>
-        <div id="regles"></div>
-        <label class="coche"><input type="checkbox" id="masquer-expl"> Masquer les anomalies explicables</label>
-        <label class="coche"><input type="checkbox" id="clignoter" checked> Faire clignoter les anomalies sans explication</label>
+        <div id="regles" hidden></div>
+        <label class="coche" hidden><input type="checkbox" id="masquer-expl"> Masquer les anomalies explicables</label>
+        <label class="coche"><input type="checkbox" id="clignoter" checked> Faire clignoter les anomalies</label>
       </div>
       <div class="bloc">
         <button class="btn plein large" id="btn-rescorer" type="button" disabled>Recalculer le score</button>
@@ -211,6 +290,11 @@
       <div class="bloc">
         <h2>Ce que contient la zone</h2>
         <div id="parts"><p class="vide">Lancez une analyse.</p></div>
+      </div>
+      <div class="bloc">
+        <h2>Choisir le score de signalement <a class="lien-code" href="/validation#seuil" target="_blank">méthode</a></h2>
+        <p class="aide garder">Combien de mailles seraient signalées pour chaque valeur du score, en tout et par type. Un coude dans la courbe marque souvent le passage du bruit aux vraies anomalies. Cliquez sur la courbe pour prendre cette valeur.</p>
+        <div id="sensibilite"><p class="vide">Lancez une analyse.</p></div>
       </div>
     </div>
 
@@ -229,7 +313,27 @@
         <button class="btn petit" type="submit">Afficher</button>
       </form>
       <p class="discret" id="anom-info">Ouvrez une carte pour voir les zones suspectes.</p>
+      <p class="aide garder legende-pertinence"><span class="pertinence p3">●●●</span> défaut très probable · <span class="pertinence p2">●●○</span> à vérifier · <span class="pertinence p1">●○○</span> souvent du bruit (notre avis par type, survolez pour le détail)</p>
       <ol class="liste" id="liste-anomalies"></ol>
+    </div>
+
+    <div class="page-volet" data-page="avis" hidden>
+      <div class="bloc">
+        <h2>Avis des experts <span class="discret">toutes cartes</span></h2>
+        <p class="aide garder">Chaque avis donné dans le détail d'une maille (vraie anomalie, fausse alerte, je ne sais pas) est gardé sur le serveur avec la carte, la maille, ses critères et les réglages utilisés. Ensemble, ces avis forment le jeu d'entraînement d'un futur modèle supervisé.</p>
+        <div id="avis-resume"><p class="discret">Chargement…</p></div>
+        <div class="ligne-boutons avis-actions">
+          <a class="btn petit plein" href="/api/avis.csv" download>Télécharger le jeu d'entraînement (CSV)</a>
+          <button class="btn petit" type="button" id="avis-actualiser">Actualiser</button>
+        </div>
+      </div>
+      <div class="filtres filtres-avis">
+        <select id="avis-f-verdict" aria-label="Verdict"><option value="">Tous les verdicts</option></select>
+        <select id="avis-f-type" aria-label="Type"><option value="">Tous les types</option></select>
+        <select id="avis-f-carte" aria-label="Carte"><option value="">Toutes les cartes</option></select>
+      </div>
+      <p class="discret" id="avis-info"></p>
+      <ol class="liste liste-avis" id="liste-avis"></ol>
     </div>
 
     <div class="page-volet" data-page="detail" hidden>

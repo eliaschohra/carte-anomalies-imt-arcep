@@ -5,13 +5,13 @@
 #
 # À lancer sur le serveur, depuis le dossier du projet copié sur la machine :
 #
-#     sudo bash carte-anomalies/deploiement/installer.sh [options]
+#     sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh [options]
 #
 # Options :
 #     nom.de.domaine            adresse du site (par défaut : <ip>.sslip.io)
 #     --sans-calcul             ne pas relancer le calcul complet des analyses
-#     --admin ID:MOTDEPASSE     protéger le site par un identifiant (voir README)
-#     --sans-mot-de-passe       retirer la protection par identifiant
+#     --admin ID:MOTDEPASSE     régler l'accès équipe : préréglages, avis, calculs (voir README)
+#     --sans-mot-de-passe       retirer l'accès équipe
 #
 # Le script peut être relancé autant de fois que nécessaire, par exemple pour
 # une mise à jour : les cartes et les analyses déjà présentes sont gardées.
@@ -21,7 +21,7 @@
 #     2. installe les paquets du système (Python, Caddy, 7-Zip) ;
 #     3. copie le projet dans /opt/carto/projet ;
 #     4. crée l'environnement Python ;
-#     5. règle l'accès au site ;
+#     5. règle l'accès équipe ;
 #     6. télécharge les cartes de La Réunion sur data.arcep.fr ;
 #     7. déclare le service « carto » et le serveur web Caddy ;
 #     8. ouvre les ports 80 et 443 ;
@@ -107,7 +107,7 @@ echo "== Copie du projet"
 id carto >/dev/null 2>&1 || useradd --system --home "$BASE" --shell /usr/sbin/nologin carto
 mkdir -p "$PROJET/donnees" "$BASE/depots"
 if [ "$SOURCE" != "$PROJET" ]; then
-  rsync -a --exclude '.venv' --exclude '__pycache__' --exclude '/donnees' --exclude '/resultats' "$SOURCE"/ "$PROJET"/
+  rsync -a --exclude '.git' --exclude '.venv' --exclude '__pycache__' --exclude '/donnees' --exclude '/resultats' "$SOURCE"/ "$PROJET"/
   for d in donnees resultats; do
     [ -d "$SOURCE/$d" ] && mkdir -p "$PROJET/$d" && rsync -a --ignore-existing --exclude '__pycache__' "$SOURCE/$d"/ "$PROJET/$d"/
   done
@@ -121,14 +121,15 @@ echo "== Environnement Python"
 "$BASE/venv/bin/pip" install -q -r "$PROJET/requirements.txt" gunicorn
 
 # --- 5. Accès au site --------------------------------------------------------
-# Par défaut, tout le site est ouvert. Avec --admin, les pages du projet, le
-# code et les rapports demandent un identifiant ; l'outil reste ouvert. Le mot
-# de passe n'est écrit nulle part en clair : seul son hachage est gardé dans
-# /opt/carto/admin.env, lisible par root seulement.
+# Tout le site est ouvert. Avec --admin, un identifiant et un mot de passe
+# d'équipe donnent accès aux actions de l'équipe : préréglages, avis, calculs
+# de la France entière et du serveur. Le mot de passe n'est écrit nulle part
+# en clair : seul son hachage est gardé dans /opt/carto/admin.env, lisible par
+# root seulement. Sans --admin, l'accès déjà réglé est gardé.
 
 if [ "$RETIRER_ACCES" -eq 1 ]; then
   rm -f "$BASE/admin.env"
-  echo "== Protection par identifiant retirée : tout le site est ouvert"
+  echo "== Accès équipe retiré : les préréglages et les avis ne sont plus modifiables depuis le site"
 fi
 if [ -n "$ADMIN" ]; then
   case "$ADMIN" in *:*) ;; *) echo "--admin attend IDENTIFIANT:MOTDEPASSE"; exit 1 ;; esac
@@ -138,7 +139,7 @@ from werkzeug.security import generate_password_hash
 with open(sys.argv[1], "w") as f:
     f.write(f"CARTO_ADMIN_USER='{os.environ['ADMIN_USER']}'\nCARTO_ADMIN_HASH='{generate_password_hash(os.environ['ADMIN_PASS'])}'\n")
 PY
-  echo "== Site protégé pour l'identifiant ${ADMIN%%:*}"
+  echo "== Accès équipe réglé pour l'identifiant ${ADMIN%%:*}"
 fi
 
 # --- 6. Cartes de La Réunion -------------------------------------------------
@@ -177,6 +178,9 @@ EnvironmentFile=-$BASE/admin.env
 MemoryMax=$((MEM_MO * 85 / 100))M
 ExecStart=$BASE/venv/bin/gunicorn -w 1 --threads $FILS -b 127.0.0.1:8050 --timeout 900 --access-logfile - "carto_anomalies.app:creer_app()"
 Restart=always
+# Un redémarrage n'arrête que gunicorn (qui arrête lui-même ses workers) :
+# un calcul de la France lancé depuis le site continue.
+KillMode=process
 
 [Install]
 WantedBy=multi-user.target
@@ -194,11 +198,14 @@ $DOMAINE {
 CADDY
 
 # --- 8. Pare-feu -------------------------------------------------------------
-# Certaines images Ubuntu (dont celles d'Oracle Cloud) bloquent tout sauf SSH :
-# on ouvre les ports 80 et 443 avant la règle de rejet, puis on enregistre.
+# Certaines images Ubuntu bloquent tout sauf SSH : on ouvre les ports 80 et
+# 443 avant la règle de rejet, puis on enregistre. Sur une image sans règle,
+# la position 5 n'existe pas : on insère alors en tête.
 
 for port in 80 443; do
-  iptables -C INPUT -p tcp --dport $port -j ACCEPT 2>/dev/null || iptables -I INPUT 5 -p tcp --dport $port -j ACCEPT
+  iptables -C INPUT -p tcp --dport $port -j ACCEPT 2>/dev/null \
+    || iptables -I INPUT 5 -p tcp --dport $port -j ACCEPT 2>/dev/null \
+    || iptables -I INPUT 1 -p tcp --dport $port -j ACCEPT
 done
 netfilter-persistent save >/dev/null 2>&1 || true
 

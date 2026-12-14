@@ -27,15 +27,52 @@ def raster_reference(jeu_ref, grille, zone=None):
 
 def _present(o, L, Lref, R, grille) -> float:
     """Part de l'objet qu'on retrouve à l'identique dans la référence."""
+    try:
+        return _present_brut(o, L, Lref, R, grille)
+    except Exception:  # noqa: BLE001 - une forme d'objet inconnue ne doit pas arrêter la comparaison
+        return 0.0
+
+
+def _present_brut(o, L, Lref, R, grille) -> float:
     geo = o["geo"]
+    if geo[0] == "segment" and len(geo) == 7 and ((geo[1] == "h" and geo[5] != geo[2]) or (geo[1] == "v" and geo[6] != geo[3])):
+        # Frontière droite inclinée : on suit la droite, à une ligne près.
+        _, sens, r, c, lg, r2, c2 = geo
+        H, W = grille.H, grille.W
+        n = max(abs(c2 - c), abs(r2 - r), 1)
+        t = np.arange(n) / n
+        rr = np.clip(np.round(r + (r2 - r) * t).astype(int), 0, H - 1)
+        cc = np.clip(np.round(c + (c2 - c) * t).astype(int), 0, W - 1)
+        trouve = np.zeros(n, dtype=bool)
+        for d in (-1, 0, 1):
+            if sens == "h":
+                a_ = Lref[np.clip(rr + d, 0, H - 1), cc]
+                b_ = Lref[np.clip(rr + d + 1, 0, H - 1), cc]
+            else:
+                a_ = Lref[rr, np.clip(cc + d, 0, W - 1)]
+                b_ = Lref[rr, np.clip(cc + d + 1, 0, W - 1)]
+            trouve |= (a_ <= 3) & (b_ <= 3) & (a_ != b_)
+        return float(trouve.mean())
     if geo[0] == "segment":
-        _, sens, r, c, lg = geo
+        _, sens, r, c, lg = geo[:5]
         if sens == "h":
             a, b = Lref[r, c : c + lg], Lref[min(r + 1, grille.H - 1), c : c + lg]
         else:
             a, b = Lref[r : r + lg, c], Lref[r : r + lg, min(c + 1, grille.W - 1)]
         ok = (a <= 3) & (b <= 3)
         return float(((a != b) & ok).sum() / max(ok.sum(), 1))
+    if geo[0] == "hexagone":
+        import shapely
+
+        _, bit, r0, r1, c0, c1, h = geo
+        res = grille.res
+        masque = (R.drapeaux[r0 : r1 + 1, c0 : c1 + 1] & bit) > 0
+        rr, cc = np.nonzero(masque)
+        dedans = shapely.contains_xy(shapely.Polygon(np.asarray(h).reshape(-1, 2)), grille.x0 + (c0 + cc + 0.5) * res, grille.y1 - (r0 + rr + 0.5) * res)
+        if not dedans.any():
+            return 0.0
+        rr, cc = rr[dedans] + r0, cc[dedans] + c0
+        return float((Lref[rr, cc] == L[rr, cc]).mean())
     quoi, val, r, c, r0, r1, c0, c1 = geo
     bloc = L[r0 : r1 + 1, c0 : c1 + 1]
     masque = (bloc == val) if quoi == "classe" else ((R.drapeaux[r0 : r1 + 1, c0 : c1 + 1] & val) > 0)

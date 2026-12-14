@@ -14,9 +14,10 @@ Réglages par variables d'environnement :
   CARTO_SELECTION_MAX_KM2  surface maximale d'une sélection calculée en direct en public (600)
   CARTO_FICHIER_MAX_MO     taille maximale d'une carte analysée en entier en direct en public (12)
   CARTO_ARCEP              1 pour autoriser l'import direct depuis data.arcep.fr (1 par défaut)
-  CARTO_ADMIN_USER, CARTO_ADMIN_HASH   accès équipe : sans ces deux variables, tout le site est ouvert ;
-                           avec, seul l'outil reste ouvert, le reste demande l'identifiant et le mot de
-                           passe (CARTO_ADMIN_HASH est un hachage werkzeug, jamais le mot de passe en clair)
+  CARTO_ADMIN_USER, CARTO_ADMIN_HASH   accès équipe : tout le site reste ouvert ; l'identifiant et le
+                           mot de passe servent aux actions de l'équipe (préréglages, avis, France
+                           entière, calculs du serveur). CARTO_ADMIN_HASH est un hachage werkzeug,
+                           jamais le mot de passe en clair
   CARTO_SECRET             clé de signature des sessions (générée et gardée sur le disque sinon)
 
 Les calculs lourds tournent dans un fil d'exécution séparé, un seul à la
@@ -27,9 +28,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import math
 import os
+import re
+import shutil
 import sys
 import threading
 import time
@@ -93,8 +97,9 @@ class CouvertureSeule:
     """Couverture d'une carte pas encore analysée, servie en tuiles au pixel
     près (mêmes couleurs et mêmes calques par niveau que l'analyse)."""
 
-    def __init__(self, L, grille, crs):
+    def __init__(self, L, grille, crs, source=None):
         self.L, self.grille, self.crs = L, grille, crs
+        self.source = source  # grille du pixel d'origine, pour le dessiner net (voir rendu.caler_sur_source)
         self._fils = threading.local()
 
     def tuile(self, z, x, y, masque=15):
@@ -104,7 +109,7 @@ class CouvertureSeule:
 
         if getattr(self._fils, "merc", None) is None:
             self._fils.merc = Transformer.from_crs(3857, self.crs, always_xy=True)
-        return tuile(self.L, self.grille, self._fils.merc, z, x, y, masque=masque)
+        return tuile(self.L, self.grille, self._fils.merc, z, x, y, masque=masque, source=self.source)
 
 
 class Etat:
@@ -257,22 +262,14 @@ def memoire_disponible() -> tuple[float | None, float | None]:
     return (float(min(dispo)) if dispo else None), (float(total) if total else None)
 
 
-# Ce qui reste ouvert à tous quand l'accès équipe est activé : l'outil, son
-# API et les seuls fichiers dont sa page a besoin.
-OUVERT = (
-    "/outil", "/connexion", "/deconnexion", "/static/app.js", "/static/style.css", "/static/site.css",
-    # Logo de l'en-tête et icône d'onglet : sans eux, une page publique
-    # affichait un logo cassé et l'ancienne icône.
-    "/static/logo_imt_atlantique.svg", "/static/favicon_imt_32.png", "/static/favicon_imt_180.png",
-)
-OUVERT_PREFIXES = ("/api/", "/static/vendor/")
-
 
 def installer_acces(app: Flask, E) -> None:
-    """Accès équipe : un identifiant et un mot de passe pour tout le site,
-    sauf l'outil. Le mot de passe n'est jamais dans le code (le dépôt est
-    public) : le serveur en garde seulement un hachage, dans un fichier
-    d'environnement lisible par root (voir deploiement/installer.sh)."""
+    """Accès équipe. Tout le site est ouvert (outil, pages, code, rapports) ;
+    l'identifiant et le mot de passe servent seulement aux actions de
+    l'équipe : créer, modifier ou supprimer un préréglage, voir et retirer
+    les avis, lancer un calcul de la France entière, piloter les calculs du
+    serveur. Le serveur ne garde qu'un hachage du mot de passe, dans un
+    fichier d'environnement lisible par root (voir deploiement/installer.sh)."""
     import hmac
     import secrets
 
@@ -306,17 +303,6 @@ def installer_acces(app: Flask, E) -> None:
     def variables():
         return {"connecte": connecte(), "acces_actif": actif}
 
-    @app.before_request
-    def verifier():
-        if connecte():
-            return None
-        chemin = request.path
-        if chemin in OUVERT or chemin.startswith(OUVERT_PREFIXES):
-            return None
-        if chemin == "/":
-            return redirect("/outil")
-        return redirect("/connexion?suite=" + urllib_quote(request.full_path.rstrip("?")))
-
     @app.route("/connexion", methods=["GET", "POST"])
     def connexion():
         erreur = ""
@@ -339,12 +325,6 @@ def installer_acces(app: Flask, E) -> None:
     def deconnexion():
         session.clear()
         return redirect("/outil")
-
-
-def urllib_quote(s: str) -> str:
-    from urllib.parse import quote
-
-    return quote(s, safe="/?=&")
 
 
 def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
@@ -449,14 +429,58 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
             v.setdefault("seuils", {})
         return vs
 
-    def trouver_variante(f, pas, seuils):
-        from .national import cle_variante, seuils_propres
+    def variante_pour(vs, pas, seuils):
+        """(variante, à jour) : la France déjà calculée pour cette taille et
+        ces seuils. À défaut d'un calcul avec les critères actuels, on rend
+        celui d'avant (à jour = False) : il reste ouvrable, l'outil propose
+        seulement de le refaire."""
+        from .descripteurs import SEUILS_DEFAUT
+        from .national import DEFAUTS_PAR_VERSION, VERSION_CRITERES, cle_variante, seuils_propres, version_de_cle
 
-        cle, s = cle_variante(pas, seuils), seuils_propres(seuils)
-        for v in variantes_de(f):
-            if v["cle"] == cle or (v["cle"] is None and v.get("pas") == float(pas) and not s and not v.get("seuils")):
-                return v
+        s = seuils_propres(seuils)
+        neuve = cle_variante(pas, s)
+        v = next((v for v in vs if v["cle"] == neuve), None)
+        if v:
+            return v, True
+        # Calculs d'avant les critères actuels : ouvrables, à refaire.
+        anciens = [v for v in vs if version_de_cle(v["cle"]) < VERSION_CRITERES and float(v.get("pas") or 0) == float(pas)]
+        anciens.sort(key=lambda v: -version_de_cle(v["cle"]))
+
+        def propres_de(v):
+            return {k: float(x) for k, x in (v.get("seuils") or {}).items()}
+
+        # 1. Mêmes valeurs effectives (défauts de l'époque + réglages notés).
+        voulu = {k: float(x) for k, x in {**SEUILS_DEFAUT, **s}.items()}
+        for v in anciens:
+            d = DEFAUTS_PAR_VERSION.get(version_de_cle(v["cle"]), SEUILS_DEFAUT)
+            if {k: float(x) for k, x in {**d, **propres_de(v)}.items()} == voulu:
+                return v, False
+        # 2. Même rôle : réglages par défaut de l'époque, ou mêmes écarts aux
+        #    défauts (un préréglage calculé avant que les défauts changent).
+        for v in anciens:
+            if propres_de(v) == {k: float(x) for k, x in s.items()}:
+                return v, False
+        return None, False
+
+    def analyse_reglage(f, params):
+        """Analyse préparée avec les seuils d'un préréglage livré, si les
+        autres réglages qui changent le calcul sont ceux par défaut."""
+        from .precalcul import chemin_reglage
+
+        if params.controle or params.forme != "hexagone" or not params.ignorer_exterieur:
+            return None
+        if params.pas is not None and float(params.pas) != PAS_DEFAUT:
+            return None
+        if any(float(v) != 1.0 for v in (params.poids_modeles or {}).values()):
+            return None
+        for p in [f["chemin"].parent, *E.dossiers]:
+            c = chemin_reglage(p / "precalcul", f["chemin"], params.seuils)
+            if c is not None and c.exists():
+                return c
         return None
+
+    def trouver_variante(f, pas, seuils):
+        return variante_pour(variantes_de(f), pas, seuils)[0]
 
     def vitesse_nationale(travail: Path) -> tuple[float, dict]:
         """Rapport « durée réelle d'une tuile sur ce serveur / durée mesurée
@@ -579,7 +603,7 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
         lignes = []
         for p in sorted(float(x) for x in tailles):
             cle = cle_variante(p, s)
-            prete = next((v for v in vs if v["cle"] == cle or (v["cle"] is None and v.get("pas") == p and not s)), None)
+            prete, a_jour = variante_pour(vs, p, s)
             dossier_t = dossiers_variante(travail, cle)[0]
             faites = sum(1 for _ in dossier_t.glob("*.pkl.gz")) if dossier_t.exists() else 0
             est = estimer_national(p, dec["n_tuiles"], surface, {**dec, "tuiles": max(0, dec["n_tuiles"] - faites)}, facteur,
@@ -589,7 +613,7 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
             if prete:
                 ligne.update(prete=True, id=prete["id"], mailles=prete.get("mailles") or est["mailles"], ouverture_s=prete.get("ouverture_s"),
                              calcule_le=prete.get("calcule_le") or time.strftime("%Y-%m-%d %H:%M", time.localtime(prete["mtime"])),
-                             duree_calcul_s=prete.get("duree_calcul_s"))
+                             duree_calcul_s=prete.get("duree_calcul_s"), ancienne=not a_jour)
             lignes.append(ligne)
         ok, raison = droit_lancer()
         return {
@@ -665,7 +689,7 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
                 e = etat_calcul(travail_de(autre))
                 if e and e["actif"]:
                     abort(409, f"Un calcul de la France est déjà en cours (mailles de {e.get('pas', 0):g} m). Attendez sa fin ou arrêtez-le.")
-        if trouver_variante(f, pas, s):
+        if variante_pour(variantes_de(f), pas, s)[1]:
             abort(400, "Cette taille de mailles est déjà calculée : ouvrez-la.")
         p = panneau_national(f, s, pas)
         ligne = next(x for x in p["lignes"] if x["pas"] == pas)
@@ -977,6 +1001,255 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
         fid = hashlib.sha1(str(gpkg.resolve()).encode()).hexdigest()[:10]
         return {"id": fid, "nom": gpkg.name}
 
+    # -- Mesures réelles (en cours de travail) --------------------------------
+    # Comparer la couverture simulée aux mesures de terrain publiées par
+    # l'Arcep : voir mesures.py. Le fichier est téléchargé ou déposé une fois,
+    # réduit aux colonnes utiles et gardé sur le serveur.
+
+    def dossier_mesures() -> Path:
+        d = E.depots / "mesures"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def mesures_de(mid: str) -> dict:
+        from . import mesures as M
+
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", mid or ""):
+            abort(400, "Jeu de mesures inconnu")
+        cache = E.__dict__.setdefault("mesures_ouvertes", LRU(2))
+        if mid not in cache:
+            f = dossier_mesures() / f"{mid}.mesures.gz"
+            if not f.exists():
+                abort(404, "Jeu de mesures introuvable sur le serveur, rechargez-le")
+            cache[mid] = M.charger(f)
+        return cache[mid]
+
+    def _preparer_mesures(progression, csv: Path):
+        from . import mesures as M
+
+        progression("Lecture des mesures", 0.85)
+        m = M.lire(csv)
+        mid = re.sub(r"[^A-Za-z0-9_.-]", "_", csv.stem)
+        M.enregistrer(m, dossier_mesures() / f"{mid}.mesures.gz")
+        r = M.resume(m)
+        (dossier_mesures() / f"{mid}.json").write_text(json.dumps(r, ensure_ascii=False))
+        E.__dict__.setdefault("mesures_ouvertes", LRU(2))[mid] = m
+        return {"id": mid, "resume": r}
+
+    def _importer_mesures(progression, url):
+        import urllib.parse
+        import urllib.request
+
+        u = urllib.parse.urlparse(url.strip())
+        if u.scheme != "https" or u.hostname != "data.arcep.fr" or not u.path.endswith(".csv"):
+            raise ValueError("Seuls les liens https://data.arcep.fr/... vers un fichier .csv sont acceptés.")
+        nom = Path(urllib.parse.unquote(u.path)).name
+        csv = dossier_mesures() / nom
+        if not csv.exists():
+            tmp = csv.with_suffix(".part")
+            try:
+                rep = urllib.request.urlopen(url, timeout=60)
+            except Exception as e:
+                raise ValueError(f"Téléchargement impossible depuis data.arcep.fr ({e}).") from e
+            with rep, open(tmp, "wb") as sortie:
+                total = int(rep.headers.get("Content-Length") or 0)
+                lu = 0
+                while bloc := rep.read(4 << 20):
+                    lu += len(bloc)
+                    sortie.write(bloc)
+                    progression(f"Téléchargement des mesures ({lu // 2**20} Mo)", 0.8 * lu / total if total else 0.4)
+            tmp.replace(csv)
+        return _preparer_mesures(progression, csv)
+
+    # -- Antennes des opérateurs (sites mobiles déclarés à l'Arcep) ----------
+    def dossier_sites() -> Path:
+        d = E.depots / "sites"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _trimestre_precedent(t: str) -> str:
+        a, q = int(t[:4]), int(t[-1])
+        return f"{a - 1}_T4" if q == 1 else f"{a}_T{q - 1}"
+
+    def _telecharger_sites(progression, t, zone):
+        """Télécharge la liste des sites d'un trimestre. L'Arcep la publie
+        avec un ou deux trimestres de retard : si le trimestre demandé n'est
+        pas encore en ligne, on prend le plus récent des quatre précédents, et
+        on le dit."""
+        import urllib.error
+        import urllib.request
+
+        from . import sites as SI
+
+        demande, essais = t, []
+        for _ in range(5):
+            csv = dossier_sites() / f"{t}_sites_{zone}.csv"
+            if csv.exists() or (dossier_sites() / f"{t}_{zone}.npz").exists():
+                break
+            url = SI.URL.format(t=t, zone=zone)
+            try:
+                rep = urllib.request.urlopen(url, timeout=60)
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    essais.append(t)
+                    progression(f"Antennes {t.replace('_', ' ')} pas encore publiées, essai du trimestre précédent", 0.1)
+                    t = _trimestre_precedent(t)
+                    continue
+                raise ValueError(f"Liste des antennes {t.replace('_', ' ')} inaccessible sur data.arcep.fr ({e}).") from e
+            except Exception as e:
+                raise ValueError(f"Liste des antennes {t.replace('_', ' ')} inaccessible sur data.arcep.fr ({e}).") from e
+            tmp = csv.with_suffix(".part")
+            with rep, open(tmp, "wb") as sortie:
+                total = int(rep.headers.get("Content-Length") or 0)
+                lu = 0
+                while bloc := rep.read(1 << 20):
+                    lu += len(bloc)
+                    sortie.write(bloc)
+                    progression(f"Téléchargement des antennes {t.replace('_', ' ')} ({lu // 2**20} Mo)", 0.8 * lu / total if total else 0.4)
+            tmp.replace(csv)
+            break
+        else:
+            raise ValueError(f"Aucune liste d'antennes publiée sur data.arcep.fr entre {t.replace('_', ' ')} et {demande.replace('_', ' ')}.")
+        npz = dossier_sites() / f"{t}_{zone}.npz"
+        if not npz.exists():
+            progression("Lecture des antennes", 0.9)
+            SI.enregistrer(SI.lire(dossier_sites() / f"{t}_sites_{zone}.csv"), npz)
+        return {"pret": True, "trimestre": t, "demande": demande}
+
+    def liste_imports() -> list:
+        l = []
+        for f in sorted(dossier_sites().glob("import_*.json")):
+            try:
+                l.append(json.loads(f.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                continue
+        return l
+
+    @app.get("/api/sites/imports")
+    def sites_imports():
+        return jsonify({"imports": liste_imports()})
+
+    @app.post("/api/sites/importer")
+    def sites_importer():
+        """Calque d'antennes du client, dans n'importe quel format courant
+        (voir sites.importer). Gardé sur le serveur pour toute l'équipe."""
+        from . import sites as SI
+
+        f = request.files.get("fichier")
+        if not f or not f.filename:
+            abort(400, "Aucun fichier reçu")
+        ext = Path(f.filename).suffix.lower()
+        if ext not in SI.FORMATS:
+            abort(400, f"Format non pris en charge ({ext}). Formats acceptés : {', '.join(SI.FORMATS)}")
+        iid = uuid.uuid4().hex[:8]
+        brut = dossier_sites() / f"import_{iid}{ext}"
+        f.save(brut)
+        nom = " ".join(str(request.form.get("nom") or Path(f.filename).stem).split())[:80]
+        try:
+            donnees = SI.importer(brut, nom)
+        except Exception as e:
+            brut.unlink(missing_ok=True)
+            abort(400, f"Lecture impossible : {e}")
+        SI.enregistrer(donnees, dossier_sites() / f"import_{iid}.npz")
+        meta = {"id": iid, "nom": nom, "fichier": f.filename, "n": int(len(donnees["lon"])), "operateurs": donnees["operateurs"][:30],
+                "date": time.strftime("%Y-%m-%d %H:%M")}
+        (dossier_sites() / f"import_{iid}.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        return jsonify({"import": meta, "imports": liste_imports()})
+
+    @app.post("/api/sites/imports/<iid>/supprimer")
+    def sites_import_supprimer(iid):
+        ok, raison = droit_presets()
+        if not ok:
+            abort(403, raison.replace("préréglage", "calque"))
+        if not re.fullmatch(r"[0-9a-f]{8}", iid):
+            abort(400, "Calque inconnu")
+        for f in dossier_sites().glob(f"import_{iid}*"):
+            f.unlink(missing_ok=True)
+        return jsonify({"imports": liste_imports()})
+
+    @app.post("/api/sites")
+    def sites_zone():
+        from . import sites as SI
+
+        d = request.json or {}
+        src = str(d.get("source") or "")
+        if src.startswith("import:"):
+            iid = src.split(":", 1)[1]
+            f = dossier_sites() / f"import_{iid}.npz"
+            if not re.fullmatch(r"[0-9a-f]{8}", iid) or not f.exists():
+                abort(404, "Calque importé introuvable (supprimé ?)")
+            emprise = d.get("emprise")
+            try:
+                emprise = [float(v) for v in emprise] if emprise else None
+            except (TypeError, ValueError):
+                abort(400, "Emprise invalide")
+            r = SI.extraire(SI.charger(f), emprise, None)
+            r["de_la_carte"] = []
+            r["trimestre"], r["zone"] = "", "import"
+            return jsonify(r)
+        t = str(d.get("trimestre") or "")
+        zone = "Outremer" if d.get("zone") == "Outremer" or re.search(r"_97\d_", str(d.get("fichier") or "")) else "Metropole"
+        if not d.get("dept"):
+            m = re.search(r"_(97\d)_", str(d.get("fichier") or ""))
+            d["dept"] = m.group(1) if m else None
+        if not re.fullmatch(r"20\d\d_T[1-4]", t):
+            abort(400, "Trimestre invalide (attendu : 2026_T2).")
+        f = dossier_sites() / f"{t}_{zone}.npz"
+        if not f.exists():
+            return jsonify({"tache": tache(_telecharger_sites, t, zone, nom="Antennes des opérateurs")})
+        emprise = d.get("emprise")
+        try:
+            emprise = [float(v) for v in emprise] if emprise else None
+        except (TypeError, ValueError):
+            abort(400, "Emprise invalide")
+        r = SI.extraire(SI.charger(f), emprise, d.get("dept"))
+        cibles = SI.operateurs_de_la_carte(d.get("fichier") or "", d.get("operateur"))
+        r["de_la_carte"] = [o for o in r["operateurs"] if any(c and SI.norm(o).startswith(c) for c in cibles)]
+        r["trimestre"], r["zone"] = t, zone
+        return jsonify(r)
+
+    @app.get("/api/mesures")
+    def mesures_liste():
+        from . import mesures as M
+
+        prets = []
+        for f in sorted(dossier_mesures().glob("*.json"), key=lambda q: -q.stat().st_mtime):
+            try:
+                prets.append({"id": f.stem, "resume": json.loads(f.read_text())})
+            except (OSError, ValueError):
+                pass
+        return jsonify({"sources": M.SOURCES, "prets": prets})
+
+    @app.post("/api/mesures/importer")
+    def mesures_importer():
+        return jsonify({"tache": tache(_importer_mesures, (request.json or {}).get("url", ""))})
+
+    @app.post("/api/mesures/depot")
+    def mesures_depot():
+        f = request.files.get("fichier")
+        if f is None or not (f.filename or "").lower().endswith(".csv"):
+            abort(400, "Déposez un fichier .csv")
+        nom = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(f.filename).name)
+        csv = dossier_mesures() / nom
+        f.save(csv)
+        return jsonify({"tache": tache(_preparer_mesures, csv)})
+
+    @app.post("/api/analyse/<aid>/mesures")
+    def mesures_comparer(aid):
+        from . import mesures as M
+
+        a = _a(aid)
+        if getattr(a, "national", False) or getattr(a, "L", None) is None:
+            abort(400, "Pour une carte nationale, analysez d'abord une région, puis comparez.")
+        q = request.json or {}
+        m = mesures_de(q.get("mesures", ""))
+        op = q.get("operateur", "auto")
+        if op == "auto":
+            op = M.operateur_par_defaut(a, m)
+        r = M.comparer(a, m, operateur=op or None, techno=q.get("techno") or None, protocoles=q.get("protocoles") or None)
+        r["resume"] = M.resume(m)
+        return jsonify(r)
+
     @app.post("/api/arcep")
     def arcep():
         if os.environ.get("CARTO_ARCEP", "1") != "1":
@@ -1073,7 +1346,9 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
         g = Grille.depuis_emprise(jeu.emprise, res_ap)
         L = marquer_exterieur(rasteriser_niveaux(jeu.parts, jeu.niveau, g, None, lambda m, x: progression(m, 0.55 + 0.3 * x)))
         E.surfaces[fid] = float((L != EXTERIEUR).sum()) * res_ap**2
-        E.couvertures[fid] = CouvertureSeule(L, g, jeu.crs)
+        from .lecture import grille_affichage
+
+        E.couvertures[fid] = CouvertureSeule(L, g, jeu.crs, grille_affichage(jeu.pixel_source, res_ap))
         res = meta_jeu(fid, jeu, f["nom"])
         res["tuiles"] = {"url": f"/api/jeu/{fid}/tuile/{{z}}/{{x}}/{{y}}.png", "emprise": _emprise_geo(jeu, jeu.emprise)}
         res["emprise"] = _emprise_geo(jeu, jeu.emprise)
@@ -1139,10 +1414,19 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
                 raise ValueError(f"Sur ce serveur, une sélection doit faire moins de {lim:.0f} km², sauf si l'on coche « Lever la limite de taille ».")
         else:
             # Réglages par défaut : on sert l'analyse préparée, instantanée.
-            # Dès qu'un réglage change, on recalcule.
+            # Les seuils d'un préréglage livré ont aussi la leur ; ses poids
+            # s'appliquent ensuite par un nouveau score, sans recalcul.
+            # Dès qu'un autre réglage change, on recalcule.
             if f["prepare"] and params.par_defaut() and not params.controle:
                 progression("Chargement de l'analyse préparée", 0.5)
                 return publier(*charger_precalcul(f["cache"]), {"type": "precalcul", "fid": fid, "chemin": str(f["cache"]), "national": False})
+            prepare = analyse_reglage(f, params)
+            if prepare is not None:
+                progression("Chargement de l'analyse préparée", 0.5)
+                try:
+                    return publier(*charger_precalcul(prepare), {"type": "precalcul", "fid": fid, "chemin": str(prepare), "national": False})
+                except Exception:
+                    pass  # fichier illisible : on recalcule
             if E.public and not sans_limite and f["taille"] > float(os.environ.get("CARTO_FICHIER_MAX_MO", "12")) * 1024 * 1024:
                 raise ValueError("Cette carte est trop grande pour être analysée en entier sur ce serveur : sélectionnez une région, ou cochez « Lever la limite de taille ».")
         E.analyses.clear()
@@ -1370,6 +1654,8 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
     @app.get("/api/analyse/<aid>/objet/<int:j>")
     def objet(aid, j):
         a = _a(aid)
+        if hasattr(a, "_completer_objets"):
+            a._completer_objets()
         if not a.O or j >= len(a.O.table):
             abort(404)
         return jsonify(a._objet_public(j))
@@ -1391,6 +1677,165 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
         if not 0 <= i < len(a.R.ids):
             abort(404, f"Pas de maille n° {i} dans cette analyse (de 0 à {len(a.R.ids) - 1}).")
         return jsonify(a.detail(i))
+
+    # -- Avis sur les anomalies -------------------------------------------------
+    # « Vraie anomalie », « fausse alerte » ou « je ne sais pas », donné par un
+    # expert sur une maille. Chaque avis garde tout ce qu'il faut pour entraîner
+    # plus tard un modèle de classification : la carte, la position, le type, le
+    # score, la valeur et la rareté de chaque critère, les objets trouvés. Un
+    # fichier par ligne (JSON Lines) à côté des dépôts, exportable en CSV.
+    fichier_avis = E.depots.parent / "avis_anomalies.jsonl"
+    verrou_avis = threading.Lock()
+    VERDICTS = {"vraie": "Vraie anomalie", "fausse": "Fausse alerte", "incertain": "Je ne sais pas"}
+
+    def lire_avis() -> list:
+        try:
+            lignes = fichier_avis.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        sortie = []
+        for l in lignes:
+            try:
+                sortie.append(json.loads(l))
+            except ValueError:
+                continue
+        # Le dernier avis sur une même maille d'une même carte remplace les précédents.
+        derniers = {}
+        for a in sortie:
+            derniers[(a.get("fichier"), a.get("pas"), round(a.get("lon", 0), 4), round(a.get("lat", 0), 4))] = a
+        return [a for a in derniers.values() if a.get("verdict") in VERDICTS]
+
+    @app.post("/api/analyse/<aid>/avis")
+    def avis_donner(aid):
+        a = _a(aid)
+        d = request.json or {}
+        verdict = d.get("verdict")
+        if verdict not in VERDICTS and verdict != "efface":
+            abort(400, "Avis inconnu")
+        try:
+            i = int(d["maille"])
+        except (KeyError, TypeError, ValueError):
+            abort(400, "Maille manquante")
+        det = a.detail(i, geometrie=False)
+        lon, lat = det["centre"]
+        crit = {c["nom"]: {"valeur": c["valeur"], "centile": c["percentile"], "part": c["part"]} for c in det.get("criteres", [])}
+        ligne = {
+            "date": time.strftime("%Y-%m-%d %H:%M:%S"), "verdict": verdict, "commentaire": " ".join(str(d.get("commentaire", "")).split())[:500],
+            "equipe": bool(app.config["CARTO_CONNECTE"]()) if app.config.get("CARTO_ACCES_ACTIF") else None,
+            "preset": str(d.get("preset") or "")[:80],
+            "fichier": Path(a.jeu.chemin).name, "attributs": a.jeu.attributs, "pas": float(a.params.pas or 500), "forme": getattr(a.params, "forme", "hexagone"),
+            "maille": i, "lon": round(lon, 6), "lat": round(lat, 6), "type": det["type"], "score": round(det["p"], 4), "consensus": det.get("consensus"),
+            "fractions": det["fractions"], "criteres": crit,
+            "seuils": {k: v for k, v in (getattr(a.params, "seuils", None) or {}).items()},
+            "poids": {k: v for k, v in (getattr(a.params, "poids", None) or {}).items()},
+            "seuil_score": float(getattr(a.params, "seuil", 0.9)),
+            "objets": [{k: o.get(k) for k in ("type", "longueur_m", "largeur_m", "surface_m2", "rarete", "niv_a", "niv_b")} for o in det["objets"]],
+        }
+        with verrou_avis:
+            fichier_avis.parent.mkdir(parents=True, exist_ok=True)
+            with open(fichier_avis, "a", encoding="utf-8") as f:
+                f.write(json.dumps(ligne, ensure_ascii=False, default=float) + "\n")
+        return jsonify({"ok": True, "verdict": verdict})
+
+    @app.get("/api/analyse/<aid>/avis")
+    def avis_carte(aid):
+        """Avis déjà donnés sur les mailles de cette analyse : {maille: verdict}.
+        Réservé à l'équipe, comme l'onglet « Avis » : un visiteur peut donner
+        son avis, mais pas lire celui des autres."""
+        if not droit_presets()[0]:
+            return jsonify({})
+        a = _a(aid)
+        nom, pas = Path(a.jeu.chemin).name, float(a.params.pas or 500)
+        sortie = {}
+        for v in lire_avis():
+            if v.get("fichier") != nom or v.get("pas") != pas:
+                continue
+            i = a.maille_en(v["lon"], v["lat"])
+            if i is not None:
+                sortie[str(i)] = {"verdict": v["verdict"], "commentaire": v.get("commentaire", ""), "date": v.get("date")}
+        return jsonify(sortie)
+
+    @app.get("/api/avis")
+    def avis_liste():
+        """Tous les avis en cours (le dernier sur chaque maille), du plus
+        récent au plus ancien, avec des comptes pour l'onglet « Avis ».
+        Réservé à l'équipe connectée."""
+        from .pipeline import titre_carte
+
+        ok, raison = droit_presets()
+        if not ok:
+            return jsonify({"avis": [], "comptes": {}, "par_type": {}, "par_carte": {}, "verdicts": VERDICTS,
+                            "peut_retirer": False, "verrouille": True, "acces_actif": bool(app.config.get("CARTO_ACCES_ACTIF")),
+                            "raison": raison.replace("créer, modifier ou supprimer un préréglage", "voir les avis")})
+
+        avis = sorted(lire_avis(), key=lambda v: str(v.get("date") or ""), reverse=True)
+        sortie, par_type, par_carte = [], {}, {}
+        compte = {k: 0 for k in VERDICTS}
+        for v in avis:
+            obj = v.get("objets") or []
+            titre = titre_carte(v.get("attributs") or {}, v.get("fichier") or "")
+            sortie.append({
+                "date": v.get("date"), "verdict": v.get("verdict"), "commentaire": v.get("commentaire", ""),
+                "fichier": v.get("fichier"), "titre": titre, "pas": v.get("pas"), "forme": v.get("forme"),
+                "maille": v.get("maille"), "lon": v.get("lon"), "lat": v.get("lat"), "type": v.get("type") or "",
+                "score": v.get("score"), "preset": v.get("preset", ""), "objets": len(obj), "objet": obj[0]["type"] if obj else "",
+            })
+            compte[v["verdict"]] = compte.get(v["verdict"], 0) + 1
+            t = par_type.setdefault(v.get("type") or "Sans type", {k: 0 for k in VERDICTS})
+            t[v["verdict"]] += 1
+            c = par_carte.setdefault(v.get("fichier") or "", {"titre": titre, **{k: 0 for k in VERDICTS}})
+            c[v["verdict"]] += 1
+        return jsonify({"avis": sortie, "comptes": compte, "par_type": par_type, "par_carte": par_carte,
+                        "verdicts": VERDICTS, "peut_retirer": ok, "raison": raison})
+
+    @app.post("/api/avis/retirer")
+    def avis_retirer():
+        """Retire un avis (réservé à l'équipe). Rien n'est effacé du fichier :
+        on ajoute une ligne « efface », l'historique reste lisible."""
+        ok, raison = droit_presets()
+        if not ok:
+            abort(403, raison.replace("créer, modifier ou supprimer un préréglage", "retirer un avis"))
+        d = request.json or {}
+        try:
+            cle = (str(d["fichier"]), float(d["pas"]), round(float(d["lon"]), 4), round(float(d["lat"]), 4))
+        except (KeyError, TypeError, ValueError):
+            abort(400, "Avis mal désigné")
+        cible = next((v for v in lire_avis() if (v.get("fichier"), v.get("pas"), round(v.get("lon", 0), 4), round(v.get("lat", 0), 4)) == cle), None)
+        if cible is None:
+            abort(404, "Cet avis n'existe plus (déjà retiré ?).")
+        ligne = {**cible, "date": time.strftime("%Y-%m-%d %H:%M:%S"), "verdict": "efface", "commentaire": "avis retiré depuis l'onglet Avis"}
+        with verrou_avis:
+            with open(fichier_avis, "a", encoding="utf-8") as f:
+                f.write(json.dumps(ligne, ensure_ascii=False, default=float) + "\n")
+        return avis_liste()
+
+    @app.get("/api/avis.csv")
+    def avis_export():
+        """Tous les avis, une ligne par maille, une colonne par donnée : prêt
+        pour entraîner un modèle (verdict = la cible). Réservé à l'équipe."""
+        import csv
+
+        ok, raison = droit_presets()
+        if not ok:
+            abort(403, raison.replace("créer, modifier ou supprimer un préréglage", "télécharger les avis"))
+
+        from .descripteurs import DESCRIPTEURS
+
+        buf = io.StringIO()
+        w = csv.writer(buf, delimiter=";")
+        w.writerow(["date", "verdict", "fichier", "operateur", "techno", "territoire", "date_carte", "pas_m", "forme", "maille", "lon", "lat", "type", "score", "detecteurs_d_accord",
+                    "tres_bonne_pct", "bonne_pct", "limitee_pct", "aucune_pct"]
+                   + [f"{k}_valeur" for k in DESCRIPTEURS] + [f"{k}_centile" for k in DESCRIPTEURS] + ["objets_nombre", "objet_principal", "preset", "equipe", "commentaire", "score_de_signalement", "reglages_json"])
+        for v in lire_avis():
+            at, fr, cr = v.get("attributs") or {}, v.get("fractions") or {}, v.get("criteres") or {}
+            obj = v.get("objets") or []
+            w.writerow([v.get("date"), v.get("verdict"), v.get("fichier"), at.get("operateur_commercial", ""), at.get("techno", ""), at.get("dept", ""), at.get("date", ""),
+                        v.get("pas"), v.get("forme"), v.get("maille"), v.get("lon"), v.get("lat"), v.get("type"), v.get("score"), v.get("consensus"),
+                        *(round(100 * fr.get(k, 0), 2) for k in ("TBC", "BC", "CL", "rien"))]
+                       + [cr.get(k, {}).get("valeur", "") for k in DESCRIPTEURS] + [cr.get(k, {}).get("centile", "") for k in DESCRIPTEURS]
+                       + [len(obj), obj[0]["type"] if obj else "", v.get("preset", ""), v.get("equipe"), v.get("commentaire", ""), v.get("seuil_score", ""),
+                          json.dumps({"seuils": v.get("seuils") or {}, "poids": v.get("poids") or {}}, ensure_ascii=False) if ("seuils" in v or "poids" in v) else ""])
+        return Response("\ufeff" + buf.getvalue(), mimetype="text/csv", headers={"Content-Disposition": "attachment; filename=avis_anomalies.csv"})
 
     @app.get("/api/analyse/<aid>/maille_en")
     def maille_en(aid):
@@ -1423,6 +1868,243 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
         from .scoring import CONTEXTE, MODELES
 
         return jsonify({"seuils": SEUILS_DEFAUT, "regles": REGLES_DEFAUT, "modeles": list(MODELES), "contexte": list(CONTEXTE)})
+
+    # -- Préréglages de seuils ----------------------------------------------
+    # Des jeux de seuils nommés (« Strict », « Ville », « Recherche fine »…),
+    # que tout le monde peut appliquer en un clic, mais que seule l'équipe
+    # connectée peut créer, modifier ou supprimer. Rangés à côté des dépôts,
+    # hors du code : une mise à jour du site ne les efface pas.
+    fichier_presets = E.depots.parent / "presets_seuils.json"
+    verrou_presets = threading.Lock()
+
+    def droit_presets() -> tuple[bool, str]:
+        if app.config.get("CARTO_ACCES_ACTIF"):
+            if app.config["CARTO_CONNECTE"]():
+                return True, ""
+            return False, "Réservé à l'équipe : connectez-vous (identifiant et mot de passe) pour créer, modifier ou supprimer un préréglage."
+        if E.public:
+            return False, "Sur ce serveur, l'accès équipe n'est pas activé : les préréglages ne peuvent pas être modifiés (voir deploiement/README.md)."
+        return True, ""  # outil lancé sur son propre ordinateur
+
+    # Fichier : une liste d'entrées. Une entrée dont l'id est celui d'un
+    # préréglage proposé (« optimise »…) est la version ajustée par l'équipe ;
+    # l'original reste dans presets.py et peut toujours être repris. Chaque
+    # entrée garde ses versions précédentes (« versions »), une suppression
+    # n'efface rien (« supprime » + date) et chaque écriture laisse une copie
+    # datée du fichier entier dans presets_sauvegardes/ (les 50 dernières).
+    dossier_sauvegardes = E.depots.parent / "presets_sauvegardes"
+    CHAMPS_PRESET = ("nom", "description", "seuils", "poids", "score")
+    MAX_VERSIONS = 20
+
+    def lire_presets(avec_supprimes: bool = False) -> list:
+        try:
+            l = json.loads(fichier_presets.read_text(encoding="utf-8"))
+            l = [p for p in l if isinstance(p, dict) and p.get("id")]
+        except (OSError, ValueError):
+            return []
+        return l if avec_supprimes else [p for p in l if not p.get("supprime")]
+
+    def ecrire_presets(l: list) -> None:
+        fichier_presets.parent.mkdir(parents=True, exist_ok=True)
+        if fichier_presets.exists():
+            try:
+                dossier_sauvegardes.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(fichier_presets, dossier_sauvegardes / f"presets_{time.strftime('%Y%m%d-%H%M%S')}_{uuid.uuid4().hex[:4]}.json")
+                for vieux in sorted(dossier_sauvegardes.glob("presets_*.json"))[:-50]:
+                    vieux.unlink(missing_ok=True)
+            except OSError:
+                pass
+        tmp = fichier_presets.with_suffix(".tmp")
+        tmp.write_text(json.dumps(l, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(fichier_presets)
+
+    def auteur_de(d: dict) -> str:
+        return " ".join(str(d.get("auteur", "")).split())[:40]
+
+    def preset_valide(d: dict) -> dict:
+        nom = " ".join(str(d.get("nom", "")).split())[:60]
+        if not nom:
+            abort(400, "Donnez un nom au préréglage.")
+        if nom.lower() == "par défaut":
+            abort(400, "Ce nom est réservé aux réglages d'origine.")
+        seuils = {}
+        for k, v in (d.get("seuils") or {}).items():
+            if k not in SEUILS_DEFAUT:
+                continue
+            try:
+                x = float(v)
+            except (TypeError, ValueError):
+                abort(400, f"Valeur invalide : {k}")
+            if not math.isfinite(x) or x < 0:
+                abort(400, f"Valeur invalide : {k}")
+            if x != float(SEUILS_DEFAUT[k]):
+                seuils[k] = x
+        from .descripteurs import DESCRIPTEURS
+
+        poids = {}
+        for k, v in (d.get("poids") or {}).items():
+            if k in DESCRIPTEURS:
+                try:
+                    x = float(v)
+                except (TypeError, ValueError):
+                    abort(400, f"Poids invalide : {k}")
+                if math.isfinite(x) and 0 <= x <= 5 and x != 1:
+                    poids[k] = x
+        try:
+            score = float(d["score"]) if d.get("score") is not None else None
+        except (TypeError, ValueError):
+            abort(400, "Score invalide")
+        if score is not None and not 0.5 <= score <= 0.99:
+            abort(400, "Le score de signalement doit être entre 0,5 et 0,99.")
+        return {"nom": nom, "description": " ".join(str(d.get("description", "")).split())[:1200], "seuils": seuils, "poids": poids, "score": score}
+
+    def memes_reglages(a: dict, b: dict) -> bool:
+        def norm(p):
+            s = {k: float(v) for k, v in (p.get("seuils") or {}).items() if k in SEUILS_DEFAUT and float(v) != float(SEUILS_DEFAUT[k])}
+            w = {k: float(v) for k, v in (p.get("poids") or {}).items() if float(v) != 1}
+            return s, w, round(float(p["score"] if p.get("score") is not None else 0.9), 4)
+        return norm(a) == norm(b)
+
+    def vue_presets() -> list:
+        """Préréglages tels que le site les montre : les proposés (avec la
+        version de l'équipe s'il y en a une), puis ceux de l'équipe."""
+        from .presets import INTEGRES
+
+        l = lire_presets()
+        surcharges = {p["id"]: p for p in l if p.get("surcharge")}
+        out = []
+        for o in INTEGRES:
+            s = surcharges.get(o["id"])
+            if s is None:
+                out.append({**o, "modifie": False, "maj": None, "versions": []})
+                continue
+            v = {**o, **{k: s[k] for k in ("description", "seuils", "poids", "score") if k in s}}
+            v.update(modifie=not memes_reglages(s, o) or s.get("description", o["description"]) != o["description"],
+                     original={k: o[k] for k in ("nom", "description", "seuils", "poids", "score")},
+                     maj=s.get("maj"), auteur=s.get("auteur", ""), versions=s.get("versions", []))
+            out.append(v)
+        out += [{**p, "integre": False} for p in l if not p.get("surcharge")]
+        return out
+
+    def reponse_presets():
+        from .presets import PERTINENCE
+
+        ok, raison = droit_presets()
+        corbeille = [{"id": p["id"], "nom": p.get("nom", ""), "supprime": p["supprime"]} for p in lire_presets(True) if p.get("supprime")] if ok else []
+        return jsonify({"presets": vue_presets(), "admin": ok, "raison": raison, "acces_actif": bool(app.config.get("CARTO_ACCES_ACTIF")),
+                        "corbeille": corbeille,
+                        "pertinence": {t: {"niveau": n, "texte": x} for t, (n, x) in PERTINENCE.items()}})
+
+    def verifier_version(actuelle, d: dict, nom: str) -> None:
+        """Personne n'écrase sans le savoir le travail d'un autre : le
+        navigateur renvoie la version qu'il avait sous les yeux."""
+        if (d.get("version") or None) != (actuelle or None):
+            abort(409, f"« {nom} » a été modifié entre-temps (version du {actuelle or 'origine'}). "
+                       "Les préréglages viennent d'être rechargés : vos curseurs n'ont pas bougé, comparez puis enregistrez à nouveau si besoin.")
+
+    @app.get("/api/presets")
+    def presets_liste():
+        return reponse_presets()
+
+    @app.post("/api/presets")
+    def presets_creer():
+        ok, raison = droit_presets()
+        if not ok:
+            abort(403, raison)
+        d = request.json or {}
+        p = preset_valide(d)
+        with verrou_presets:
+            l = lire_presets(True)
+            from .presets import INTEGRES
+
+            if any(x.get("nom", "").lower() == p["nom"].lower() for x in [y for y in l if not y.get("supprime") and not y.get("surcharge")] + INTEGRES):
+                abort(409, f"Un préréglage s'appelle déjà « {p['nom']} ». Choisissez un autre nom, ou modifiez celui-là.")
+            l.append({"id": uuid.uuid4().hex[:8], **p, "maj": time.strftime("%Y-%m-%d %H:%M:%S"), "auteur": auteur_de(d), "versions": []})
+            ecrire_presets(l)
+        return reponse_presets()
+
+    @app.post("/api/presets/<pid>")
+    def presets_modifier(pid):
+        """Enregistre une nouvelle version. Pour un préréglage proposé, c'est
+        la version de l'équipe qui change (le nom reste, l'original est gardé).
+        L'ancienne version passe dans l'historique."""
+        from .presets import par_id
+
+        ok, raison = droit_presets()
+        if not ok:
+            abort(403, raison)
+        d = request.json or {}
+        integre = par_id(pid)
+        if integre is not None:
+            d = {**d, "nom": integre["nom"]}
+        p = preset_valide(d)
+        maintenant = time.strftime("%Y-%m-%d %H:%M:%S")
+        with verrou_presets:
+            l = lire_presets(True)
+            cible = next((x for x in l if x["id"] == pid and not x.get("supprime")), None)
+            if integre is not None:
+                verifier_version(cible.get("maj") if cible else None, d, integre["nom"])
+                if cible is None:
+                    cible = {"id": pid, "surcharge": True, "nom": integre["nom"], "versions": [], "maj": None}
+                    l.append(cible)
+                    ancienne = {k: integre[k] for k in CHAMPS_PRESET}
+                    ancienne.update(maj="origine", auteur="")
+                else:
+                    ancienne = {k: cible.get(k) for k in CHAMPS_PRESET}
+                    ancienne.update(maj=cible.get("maj"), auteur=cible.get("auteur", ""))
+            else:
+                if cible is None:
+                    abort(404, "Préréglage introuvable (supprimé entre-temps ?). Enregistrez-le comme nouveau.")
+                verifier_version(cible.get("maj"), d, cible.get("nom", ""))
+                if any(x["id"] != pid and not x.get("supprime") and not x.get("surcharge") and x.get("nom", "").lower() == p["nom"].lower() for x in l):
+                    abort(409, f"Un préréglage s'appelle déjà « {p['nom']} ».")
+                ancienne = {k: cible.get(k) for k in CHAMPS_PRESET}
+                ancienne.update(maj=cible.get("maj"), auteur=cible.get("auteur", ""))
+            if memes_reglages(ancienne, p) and ancienne.get("description") == p["description"] and ancienne.get("nom") == p["nom"]:
+                abort(400, "Rien n'a changé par rapport à la version enregistrée.")
+            cible["versions"] = ([ancienne] + list(cible.get("versions") or []))[:MAX_VERSIONS]
+            cible.update(p, maj=maintenant, auteur=auteur_de(d))
+            ecrire_presets(l)
+        return reponse_presets()
+
+    @app.post("/api/presets/<pid>/supprimer")
+    def presets_supprimer(pid):
+        """Un préréglage de l'équipe passe à la corbeille (récupérable). Un
+        préréglage proposé ne se supprime pas : on revient à l'original."""
+        from .presets import par_id
+
+        ok, raison = droit_presets()
+        if not ok:
+            abort(403, raison)
+        if par_id(pid):
+            abort(400, "Les préréglages proposés ne se suppriment pas. Pour annuler les modifications de l'équipe, chargez l'original puis enregistrez.")
+        d = request.json or {}
+        with verrou_presets:
+            l = lire_presets(True)
+            cible = next((x for x in l if x["id"] == pid and not x.get("supprime")), None)
+            if cible is None:
+                abort(404, "Préréglage introuvable.")
+            verifier_version(cible.get("maj"), d, cible.get("nom", ""))
+            cible["supprime"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            ecrire_presets(l)
+        return reponse_presets()
+
+    @app.post("/api/presets/<pid>/recuperer")
+    def presets_recuperer(pid):
+        ok, raison = droit_presets()
+        if not ok:
+            abort(403, raison)
+        with verrou_presets:
+            l = lire_presets(True)
+            cible = next((x for x in l if x["id"] == pid and x.get("supprime")), None)
+            if cible is None:
+                abort(404, "Rien à récupérer.")
+            nom = cible.get("nom", "")
+            if any(x is not cible and not x.get("supprime") and not x.get("surcharge") and x.get("nom", "").lower() == nom.lower() for x in l):
+                cible["nom"] = f"{nom} (récupéré)"[:60]
+            cible.pop("supprime", None)
+            ecrire_presets(l)
+        return reponse_presets()
 
     def _nombres(d, cles=None):
         out = {}

@@ -26,18 +26,57 @@ from .lecture import lire_couverture
 from .pipeline import Analyse, Parametres, analyser
 
 VERSION = 8  # à incrémenter dès que le calcul change, pour invalider les anciens fichiers
+# Précalculs des cartes régionales seulement (La Réunion...). Passé à 9 le
+# 15 novembre 2026 (bandes fines comptées en pixels de la carte d'origine,
+# grille d'origine notée pour l'affichage). Les France déjà calculées, elles,
+# gardent leur nom de fichier : leur version est dans la clé de variante
+# (national.VERSION_CRITERES), et elles restent ouvrables en attendant.
+VERSION_REGIONS = 10  # 10 : frontières droites inclinées, seuil de 500 m, objets de morcellement
 
 
-def empreinte(chemin: Path) -> str:
+def empreinte(chemin: Path, version: int = VERSION) -> str:
     """Identifie un fichier par son nom et sa taille, sans le relire. On
     n'utilise pas la date : un même fichier retéléchargé sur le serveur doit
     retrouver son précalcul."""
     st = chemin.stat()
-    return hashlib.sha1(f"{chemin.name}|{st.st_size}|{VERSION}".encode()).hexdigest()[:12]
+    return hashlib.sha1(f"{chemin.name}|{st.st_size}|{version}".encode()).hexdigest()[:12]
 
 
 def chemin_cache(dossier: Path, gpkg: Path) -> Path:
-    return dossier / f"{gpkg.stem}.{empreinte(gpkg)}.analyse.gz"
+    return dossier / f"{gpkg.stem}.{empreinte(gpkg, VERSION_REGIONS)}.analyse.gz"
+
+
+def cle_reglage(seuils: dict | None) -> str | None:
+    """Clé des seuils d'un préréglage (None : seuils par défaut)."""
+    import json
+
+    from .national import seuils_propres
+
+    s = seuils_propres(seuils)
+    return "r" + hashlib.sha1(json.dumps(s, sort_keys=True).encode()).hexdigest()[:8] if s else None
+
+
+def chemin_reglage(dossier: Path, gpkg: Path, seuils: dict | None) -> Path | None:
+    """Analyse préparée d'une carte régionale avec les seuils d'un préréglage
+    (Optimisé, Défauts de fabrication...). None pour les seuils par défaut,
+    qui ont leur propre fichier (chemin_cache)."""
+    cle = cle_reglage(seuils)
+    return None if cle is None else dossier / f"{gpkg.stem}.{empreinte(gpkg, VERSION_REGIONS)}.{cle}.analyse.gz"
+
+
+def seuils_prepares() -> list[dict]:
+    """Jeux de seuils préparés à l'avance en plus de ceux par défaut : ceux des
+    préréglages livrés qui changent un seuil (les poids, eux, s'appliquent à
+    l'ouverture sans recalcul)."""
+    from .presets import INTEGRES
+
+    vus, sortie = set(), []
+    for p in INTEGRES:
+        cle = cle_reglage(p.get("seuils"))
+        if cle and cle not in vus:
+            vus.add(cle)
+            sortie.append(dict(p["seuils"]))
+    return sortie
 
 
 def chemin_variante(dossier: Path, gpkg: Path, cle: str) -> Path:
@@ -191,16 +230,26 @@ def main():
             print(f"carte nationale, calculée à part : {gpkg.name}" + ("" if cible.exists() else " (pas encore préparée)"))
             tous = [g for g in tous if g != gpkg]
             continue
-        if cible.exists() and not a.refaire:
-            print(f"déjà fait : {gpkg.name}")
-            continue
-        t = time.time()
-        an = analyser(lire_couverture(gpkg), None, Parametres())
-        an.comparaisons = comparer_voisins(an, gpkg, tous)
-        if a.contexte:
-            an.contexte = contexte_pour(an, gpkg, dossier)
-        enregistrer(an, cible)
-        print(f"{gpkg.name} : {len(an.R.ids)} mailles, {cible.stat().st_size / 1e6:.1f} Mo, {time.time() - t:.0f} s")
+        # Seuils par défaut, puis ceux de chaque préréglage livré : choisir un
+        # préréglage ouvre alors la carte aussi vite qu'avec les réglages par
+        # défaut, au lieu de relancer l'analyse.
+        jeu = None
+        for seuils in [None, *seuils_prepares()]:
+            c = cible if seuils is None else chemin_reglage(sortie, gpkg, seuils)
+            nom = gpkg.name + ("" if seuils is None else f" ({cle_reglage(seuils)})")
+            if c.exists() and not a.refaire:
+                print(f"déjà fait : {nom}")
+                continue
+            t = time.time()
+            if jeu is None:
+                jeu = lire_couverture(gpkg)
+            an = analyser(jeu, None, Parametres(seuils=dict(seuils or {})))
+            an.comparaisons = comparer_voisins(an, gpkg, tous)
+            if a.contexte:
+                an.contexte = contexte_pour(an, gpkg, dossier)
+            enregistrer(an, c)
+            print(f"{nom} : {len(an.R.ids)} mailles, {c.stat().st_size / 1e6:.1f} Mo, {time.time() - t:.0f} s")
+            del an
 
 
 if __name__ == "__main__":

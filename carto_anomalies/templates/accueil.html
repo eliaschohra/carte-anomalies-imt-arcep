@@ -35,10 +35,9 @@
       <table class="chiffres-une">
         <tr><td>Défauts fabriqués puis retrouvés</td><td>{{ c.InjDetectes }} sur {{ c.InjTotal }}</td></tr>
         <tr><td>Défauts retrouvés avec le bon type</td><td>{{ c.InjTypes }} sur {{ c.InjTotal }}</td></tr>
-        <tr><td>Mailles signalées notées au-dessus de 0,5 par chacun des trois détecteurs</td><td>toutes</td></tr>
         <tr><td>Frontières droites de plus de 250 m, observées et attendues</td><td>{{ c.RunsObs }} contre {{ c.RunsAttendu }}</td></tr>
-        <tr><td>Analyse complète de La Réunion à 10 m</td><td>environ 15 s</td></tr>
-        <tr><td>France métropolitaine, mailles de 1 000 m</td><td>640 000 mailles, environ 1 h de calcul</td></tr>
+        <tr><td>Recouvrement du haut du classement entre deux tirages</td><td>{{ c.JaccardGraines }}</td></tr>
+        <tr><td>Analyse complète de l'île à 10 m</td><td>environ 15 s</td></tr>
       </table>
       <p class="discret">Détail et méthode des mesures dans la page <a href="/validation">Validation</a>.</p>
     </div>

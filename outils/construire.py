@@ -60,6 +60,8 @@ LIENS_SECTIONS = {
     "explicables": "anomalies#explicables",
     "sec:reglages": "anomalies#sec:reglages",
     "heuristique": "detecteurs#heuristique",
+    "presets": "anomalies#presets",
+    "seuil": "validation#seuil",
 }
 
 
@@ -87,7 +89,8 @@ def charger():
 def chiffres(exp, a) -> dict:
     import numpy as np
 
-    e0, e1, e2, e4, e5 = (exp[k] for k in ("e0", "e1", "e2", "e4", "e5"))
+    e0, e1, e2, e3, e4, e5, e6 = (exp[k] for k in ("e0", "e1", "e2", "e3", "e4", "e5", "e6"))
+    abl = {l["retire"]: l["rang_median_pct"] for l in e6}
     capt = {l["pas"]: l["capture_top50"] for l in e4}
     surf = {l["pas"]: l["surface_signalee_km2"] for l in e4}
     tot = sum(v["n"] for v in e2.values())
@@ -96,7 +99,7 @@ def chiffres(exp, a) -> dict:
     sc = a.R.a_scorer
     brut = (a.R.X["transitions_brutales"][sc] > 0).mean()
     c = {
-        "DateDossier": "Octobre 2026",
+        "DateDossier": "Novembre 2026",
         "ResolutionNative": fr(exp["resolution"], 0),
         "NbPolygones": fr(e0["polygones"]),
         "NbSommets": fr(e0["sommets"]),
@@ -126,6 +129,11 @@ def chiffres(exp, a) -> dict:
         "SurfDeuxCentCinquante": fr(surf[250], 0),
         "SurfMilleCinqCents": fr(surf[1500], 0),
         "SurfAuto": fr(surf[int(exp["pas"])], 0),
+        "TopK": fr(e3["top_k"]),
+        "JaccardGraines": fr(float(np.mean(e3["jaccard_graines"])), 2),
+        "JaccardGrainesMin": fr(float(np.min(e3["jaccard_graines"])), 2),
+        "JaccardBoot": fr(float(np.mean(e3["jaccard_bootstrap"])), 2),
+        "SpearmanBoot": fr(float(np.mean(e3["spearman_bootstrap"])), 3),
         "SpearmanMin": fr(float(min(hors)), 2),
         "SpearmanMax": fr(float(max(hors)), 2),
         "RecouvMin": fr(100 * min(e5["recouvrement_top5"].values()), 0),
@@ -145,6 +153,8 @@ def chiffres(exp, a) -> dict:
         c[f"Inj{nom}Det"] = fr(v["detectes"])
         c[f"Inj{nom}N"] = fr(v["n"])
         c[f"Inj{nom}Type"] = fr(v["bien_types"])
+        c[f"Abl{nom}Avec"] = fr(abl["aucun"][defaut], 1)
+        c[f"Abl{nom}Sans"] = fr(abl[crit][defaut], 1)
     return c
 
 
@@ -180,6 +190,42 @@ def tables(exp, a):
         lignes.append(f"{d} & {v['type']} & {v['detectes']}/{v['n']} & {v['bien_types']}/{v['n']} & {v['objet_trouve']}/{v['n']} & {fr(v['rang_median_pct'], 2)}~\\% \\\\")
     lignes += ["\\bottomrule", "\\end{tabular}"]
     (T / "injection.tex").write_text("\n".join(lignes), encoding="utf-8")
+    # ablation
+    lib = {"aucun": "aucun (version complète)", "transitions_brutales": "transitions brutales", "densite_frontieres": "densité de frontières", "micro_zones": "micro-zones", "zones_isolees": "zones isolées", "bandes_fines": "bandes fines", "bords_rectilignes": "bords rectilignes", "ecart_voisinage": "écart au voisinage"}
+    lignes = ["\\begin{tabular}{@{}lrrrrr@{}}", "\\toprule", "Critère retiré & Trou & Bande & Coupure & Rupture & Haut du classement \\\\", "\\midrule"]
+    for l in exp["e6"]:
+        r = l["rang_median_pct"]
+        lignes.append(f"{lib[l['retire']]} & {fr(r['Trou'], 1)} & {fr(r['Bande'], 1)} & {fr(r['Coupure'], 1)} & {fr(r['Rupture'], 1)} & {fr(100 * l['jaccard_top1'], 0)}~\\% \\\\")
+    lignes += ["\\bottomrule", "\\end{tabular}"]
+    (T / "ablation.tex").write_text("\n".join(lignes), encoding="utf-8")
+    # comparaison croisée
+    e7 = exp.get("e7", [])
+    if e7:
+        ordre = ["Discontinuité rectiligne", "Zone isolée", "Bande fine", "Transition brutale"]
+        corps = [
+            "Une anomalie peut venir du terrain ou du calcul. Si elle vient du terrain (une falaise, un ravin), les autres opérateurs, qui simulent la même géographie, devraient montrer la même configuration au même endroit. Si elle vient de la chaîne de calcul de ZEOP, elle devrait lui être propre, et persister d'un trimestre à l'autre tant que cette chaîne ne change pas. Pour chaque objet d'anomalie de ZEOP, on cherche la même configuration de pixels dans les autres cartes, rastérisées sur la même grille ; un objet est retrouvé si au moins 80~\\% de ses pixels (ou de sa frontière) sont identiques.",
+            "",
+            "\\begin{table}[htbp]\\centering\\small",
+            "\\caption{Part des objets d'anomalie de ZEOP (4G, 2026 T2) retrouvés à l'identique dans les autres cartes.}",
+            "\\begin{tabular}{@{}l" + "r" * len(ordre) + "@{}}",
+            "\\toprule",
+            "Carte de référence & " + " & ".join(["Rectiligne", "Zone isolée", "Bande fine", "Transition"]) + " \\\\",
+            "\\midrule",
+        ]
+        for r in e7:
+            at = r["attributs"]
+            nom = f"{at.get('operateur_commercial', '?')} {at.get('techno', '')}, {at.get('date', '')}"
+            vals = []
+            for t in ordre:
+                pt = r["par_type"].get(t, {"objets": 0, "retrouves": 0})
+                vals.append(f"{fr(100 * pt['retrouves'] / max(pt['objets'], 1), 0)}~\\%")
+            corps.append(f"{nom} & " + " & ".join(vals) + " \\\\")
+        corps += ["\\bottomrule", "\\end{tabular}", "\\end{table}", "", "\\begin{figure}[htbp]\\centering", "\\includegraphics[width=0.92\\linewidth]{e7_croise}", "\\caption{Part des objets d'anomalie de ZEOP retrouvés dans chaque carte de référence.}", "\\end{figure}", "", "\\input{tables/croise_commentaire}"]
+        (T / "croise.tex").write_text("\n".join(corps), encoding="utf-8")
+        if not (T / "croise_commentaire.tex").exists():
+            (T / "croise_commentaire.tex").write_text("", encoding="utf-8")
+    else:
+        (T / "croise.tex").write_text("Cette comparaison se fait avec les cartes des autres opérateurs et des trimestres précédents, données à la commande \\texttt{python -m carto\\_anomalies.experiences} par l'option \\texttt{-{}-references}. Sur le serveur, elle est refaite à chaque recalcul avec les cartes de La Réunion qu'il a téléchargées.", encoding="utf-8")
     # exemples réels
     noms = {"Discontinuité rectiligne": "discontinuite", "Zone isolée": "zone", "Bande fine": "bande", "Transition brutale": "transition"}
     for t, cle in noms.items():
@@ -507,7 +553,8 @@ def guide_code():
     # Dernier onglet : le code source complet, fichier par fichier, dans
     # l'ordre du calcul. Chaque fichier se déplie d'un clic.
     ordre = ["lecture", "rasterisation", "maillage", "descripteurs", "scoring", "objets", "justification", "contexte", "explication",
-             "pipeline", "precalcul", "rendu", "fonds", "rapport", "comparaison", "controle", "experiences", "app"]
+             "pipeline", "national", "precalcul", "presets", "rendu", "fonds", "rapport", "sites", "comparaison", "controle", "experiences",
+             "estimation", "app"]
     morceaux = ["\n## Code source complet\n", "Tout le code Python de l'outil, fichier par fichier, dans l'ordre du calcul. Cliquez sur un fichier pour le déplier.\n"]
     for m in ordre:
         f = PAQUET / f"{m}.py"
@@ -527,6 +574,14 @@ def guide_code():
 
 
 def main():
+    # --textes : seulement les pages du site et le guide du code, à partir des
+    # sections LaTeX et du chiffres.tex existant (sans les cartes ni le calcul).
+    if "--textes" in sys.argv:
+        if "--sans-pdf" not in sys.argv:
+            compiler_pdf()
+        pages_html()
+        guide_code()
+        return
     exp, a = charger()
     c = chiffres(exp, a)
     ecrire_chiffres(c)

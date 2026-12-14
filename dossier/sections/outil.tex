@@ -2,11 +2,9 @@
 
 \subsection{Ouvrir une carte}
 
-L'outil s'utilise dans un navigateur. À l'ouverture, il montre la carte de référence telle qu'elle est publiée : la couverture déclarée, au pixel près, sans maille ni anomalie. Un bouton « Lancer l'analyse » calcule ensuite les mailles, le score et les objets d'anomalie ; pour une carte déjà préparée sur le serveur, le résultat s'affiche aussitôt. On peut choisir une autre carte parmi celles du serveur, en déposer une (jusqu'à 2~Go), ou coller le lien d'un fichier de data.arcep.fr : le serveur le télécharge lui-même, sans passer par le poste de l'utilisateur.
+L'outil s'utilise dans un navigateur, sans rien installer. À l'ouverture, la carte de référence s'affiche directement, déjà analysée. On peut en choisir une autre parmi celles du serveur, en déposer une (jusqu'à 2~Go), ou coller le lien d'un fichier de data.arcep.fr : le serveur le télécharge lui-même, sans passer par le poste de l'utilisateur.
 
-On analyse toute la carte ou une région, sélectionnée au rectangle, au lasso ou au polygone ; la surface de la sélection s'affiche pendant le tracé. La date de la carte (fin du trimestre) reste affichée en haut de la carte, et un menu passe d'un trimestre à l'autre pour le même opérateur et la même technologie. Avant le lancement, l'outil annonce la durée du calcul ; un calcul trop long peut être arrêté.
-
-Une carte nationale s'ouvre de la même façon : sa couverture s'affiche tout de suite, lue dans le découpage en tuiles fait sur le serveur. Une région se calcule à la demande, sans lire tout le fichier. Pour la France entière, le bloc « France entière » de l'onglet Analyse liste les tailles de mailles : celles qui sont déjà calculées s'ouvrent en quelques secondes, et pour les autres il indique la durée du calcul et la mémoire nécessaire avant de le lancer en arrière-plan.
+On analyse toute la carte ou une région, sélectionnée au rectangle, au lasso ou au polygone ; la surface de la sélection s'affiche pendant le tracé. La date de la carte (fin du trimestre) reste affichée en haut de la carte, et un menu passe d'un trimestre à l'autre pour le même opérateur et la même technologie. Les mailles mesurent 500~m quelle que soit la zone. La France entière est calculée une fois pour toutes sur le serveur, tuile par tuile, à 10~m (voir la page sur le maillage) : elle s'ouvre ensuite comme une petite carte, avec les mailles suspectes de tout le pays en vue d'ensemble et toutes les mailles en zoomant. Pour une région d'une carte nationale, la sélection est calculée à la demande, sans lire tout le fichier.
 
 \begin{figure}[htbp]\centering
 \includegraphics[width=\linewidth]{outil_reunion.jpg}
@@ -15,19 +13,28 @@ Une carte nationale s'ouvre de la même façon : sa couverture s'affiche tout de
 
 \subsection{La carte}
 
-Après l'analyse, les mailles sont colorées selon la part de chaque niveau de couverture. Les mailles signalées passent de l'ocre au cramoisi quand le score monte, et au vert quand le terrain les explique ; celles qui restent sans explication clignotent, ce qu'on peut couper. En zoomant, les aplats s'effacent et l'on voit les pixels de 10~m eux-mêmes, servis en tuiles calculées à la demande, sur lesquels les objets d'anomalie tombent exactement. Chaque niveau de couverture peut être affiché seul.
+Les mailles sont colorées selon la part de chaque niveau de couverture. Les mailles signalées passent de l'ocre au cramoisi quand le score monte et clignotent, ce qu'on peut couper. En zoomant, les aplats s'effacent et l'on voit les pixels eux-mêmes, dessinés sur la grille d'origine de l'opérateur (10~m à La Réunion, environ 43 sur 62~m en métropole), servis en tuiles calculées à la demande. Les objets d'anomalie sont entourés d'un trait épais qui suit ces pixels. Chaque niveau de couverture peut être affiché seul.
+
+Une couche complète la lecture : les \emph{antennes}, c'est-à-dire les sites 4G et 5G que chaque opérateur déclare à l'Arcep chaque trimestre, en triangles violets, filtrables par opérateur et par technologie. On peut aussi importer son propre calque d'antennes (CSV, Excel, ODS, GeoJSON, GeoPackage, KML, KMZ ou Shapefile).
+
+Une boussole, en haut à droite de la carte, remet le nord en haut et la vue à plat d'un clic, après une rotation ou une inclinaison.
 
 Le fond de carte peut être le plan, la photo aérienne ou l'estompage du relief de l'IGN. Le fond photo est, par défaut, le millésime de photo aérienne le plus proche de la date de la carte : on voit le terrain tel qu'il était quand la couverture a été calculée. Un menu permet de choisir une autre année, ou la photo la plus récente ; l'année affichée est rappelée en haut de la carte.
 
 \subsection{Le volet de droite}
 
-Il se replie pour laisser toute la place à la carte, et compte quatre onglets.
+Il se replie pour laisser toute la place à la carte, et compte cinq onglets. Ce qui sert le plus est visible d'emblée ; le reste (caractéristiques du fichier, seuils type par type, poids des détecteurs, calculs du serveur) se déplie d'un clic, et un bouton « Aide » affiche ou masque les explications sous chaque réglage.
 \begin{itemize}
-  \item \emph{Analyse} : forme et taille des mailles, seuil de score, et, si on le souhaite, les seuils de chaque type d'anomalie, avec pour chacun ce qu'on gagne et ce qu'on perd en le baissant ou en le montant. Un bouton remet tout aux valeurs par défaut, un autre relance l'analyse. Avant le lancement, l'outil affiche le temps de calcul estimé pour la zone et la taille de mailles choisies, recalé sur la durée des dernières analyses du serveur.
-  \item \emph{Score} : poids des critères et des détecteurs, règles d'explication par le terrain, et résumé de la zone type par type.
-  \item \emph{Anomalies} : la liste des mailles signalées ou des objets d'anomalie, du plus suspect au moins suspect, filtrable par type. Un champ « Aller à la maille n° » ouvre directement une maille par son numéro, celui qui figure dans le détail, dans l'export Excel et dans le rapport PDF.
-  \item \emph{Détail} : pour une maille, le score et l'avis des trois détecteurs, l'explication par le terrain s'il y en a une (bâti, relief), les objets d'anomalie mesurés et dessinés sur la carte, la vue au pixel près à côté de la photo aérienne, et les critères classés par poids avec une phrase pour chacun.
+  \item \emph{Analyse} : la carte et sa date, la zone, la forme et la taille des mailles, puis les réglages de détection : un préréglage, le score de signalement et, si on le souhaite, les seuils de chaque type d'anomalie, avec pour chacun ce qu'on gagne et ce qu'on perd en le baissant ou en le montant. Avant le lancement, l'outil affiche le temps de calcul estimé, recalé sur la durée des dernières analyses du serveur. Le résultat s'affiche juste en dessous.
+  \item \emph{Score} : poids des critères et des détecteurs, résumé de la zone type par type et courbe de sensibilité au score de signalement.
+  \item \emph{Anomalies} : la liste des mailles signalées ou des objets d'anomalie, du plus suspect au moins suspect, filtrable par type, avec l'indicateur de pertinence de chaque type. Un champ « Aller à la maille n° » ouvre directement une maille par son numéro, celui qui figure dans le détail, dans l'export Excel et dans le rapport PDF.
+  \item \emph{Détail} : pour une maille, le score et l'avis des trois détecteurs, les objets d'anomalie mesurés et dessinés sur la carte, la vue au pixel près à côté de la photo aérienne, le bâti et le relief, les critères classés par poids avec une phrase pour chacun, et les boutons pour donner son avis d'expert.
+  \item \emph{Avis} : tous les avis donnés, toutes cartes confondues, du plus récent au plus ancien, filtrables par verdict, par type et par carte, avec les comptes par type et ce qu'il manque pour entraîner un premier modèle supervisé. Un clic ramène à la maille ; le jeu d'entraînement se télécharge en CSV.
 \end{itemize}
+
+Les préréglages (section~\ref{presets}) sont partagés par toute l'équipe. Quand on déplace un curseur après avoir choisi un préréglage, l'outil liste ce qui a changé et propose d'enregistrer dans ce préréglage, d'en créer un nouveau ou d'annuler ; l'enregistrement passe par un récapitulatif à confirmer, et chaque préréglage garde ses versions précédentes. Les cartes du serveur sont préparées à l'avance avec les réglages par défaut et avec chaque préréglage livré : choisir un préréglage ouvre la carte aussi vite que les réglages par défaut.
+
+Tout le site est en accès libre : l'outil, les pages, le code et les rapports. Un identifiant et un mot de passe d'équipe servent seulement aux actions qui modifient ce que tout le monde voit ou qui demandent beaucoup de calcul : créer, modifier ou supprimer un préréglage, voir et retirer les avis, lancer un calcul de la France entière et piloter les calculs du serveur. N'importe qui peut en revanche donner son avis sur une anomalie.
 
 \begin{figure}[htbp]\centering
 \includegraphics[height=6.4cm]{panneau_detail.jpg}\hspace{1.2em}
@@ -37,9 +44,10 @@ Il se replie pour laisser toute la place à la carte, et compte quatre onglets.
 
 \subsection{Les exports}
 
-Le bouton « Exporter » propose quatre formats.
+Le bouton « Exporter » propose cinq formats.
 \begin{itemize}
-  \item \emph{Excel} : un classeur pour l'équipe de l'Arcep. Chaque feuille commence par le titre de la carte (opérateur, technologie, trimestre, territoire) et rappelle la zone analysée, la taille des mailles et la date d'export. Il contient une feuille « Anomalies » (une ligne par maille signalée, dans l'ordre du classement : numéro, score, type, explication par le terrain, phrase d'explication, objet principal, coordonnées GPS, composition de la couverture, lien vers la photo aérienne sur Géoportail et lien qui rouvre l'endroit dans l'outil), une feuille « Objets » (chaque objet d'anomalie avec sa mesure et sa rareté) et une feuille « Réglages » (la carte et les réglages qui ont produit la liste). Les colonnes sont filtrables.
+  \item \emph{Excel} : un classeur pour l'équipe de l'Arcep. Une feuille « À lire » rappelle la carte (opérateur, technologie, trimestre, territoire), la zone, la taille des mailles, les réglages et la signification de chaque colonne. La feuille « Anomalies » donne une ligne par maille signalée, dans l'ordre du classement : numéro, score, type, objet principal, coordonnées GPS, composition de la couverture, valeur de chaque critère, lien vers la photo aérienne sur Géoportail et lien qui rouvre l'endroit dans l'outil. La feuille « Objets » liste chaque objet d'anomalie avec sa mesure et sa rareté. Chaque mesure a sa colonne, l'unité est dans le titre et jamais dans la cellule : on trie et on filtre directement dans le tableur.
+  \item \emph{Avis des experts} : tous les avis donnés dans l'outil, toutes cartes confondues, en CSV.
   \item \emph{GeoPackage} : les mailles avec toutes leurs valeurs, à ouvrir dans QGIS.
   \item \emph{CSV} : le même tableau, trié par score.
   \item \emph{Rapport} : les 30 ou 100 mailles les plus suspectes, deux par page. Une première page résume l'analyse (carte, nombre de mailles signalées, part par type) avec une vue de toute la zone où les mailles détaillées sont numérotées ; suit un sommaire. Pour chaque maille : son numéro, son rang, son score et ses coordonnées GPS, puis la couverture au pixel près avec les pixels en cause en orange, la photo aérienne de l'IGN et le relief, ombré et avec ses courbes de niveau ; enfin ce qu'on mesure et la piste à vérifier. Le rapport est livré en PDF, ou en LaTeX avec ses images et ses polices pour être repris et complété.
@@ -56,11 +64,11 @@ La page « Derniers rapports » du site rassemble les documents remis à l'Arcep
 
 \subsection{Hébergement}
 
-L'outil est hébergé sur une machine virtuelle Oracle Cloud : un processeur ARM à deux cœurs, 12~Go de mémoire et environ 47~Go de disque, sous Linux Ubuntu 24.04. Le serveur web Caddy reçoit les visites et obtient tout seul un certificat HTTPS ; derrière lui, l'application Python tourne comme un service du système, qui redémarre de lui-même après une panne. Les analyses terminées sont gardées sur le disque, et retrouvées après un redémarrage.
+L'outil est hébergé sur une machine virtuelle sous Linux Ubuntu 24.04. Le serveur web Caddy reçoit les visites et obtient tout seul un certificat HTTPS ; derrière lui, l'application Python tourne comme un service du système, qui redémarre de lui-même après une panne. Un second service refait, à la demande, toutes les analyses et toutes les expériences de validation.
 
-Les fonds de carte, les bâtiments et les altitudes viennent de la Géoplateforme de l'IGN, qui ne demande aucune clé d'accès \citep{ign_geoplateforme}. Le bâti et le relief d'une carte sont téléchargés une fois, puis gardés sur le serveur. L'analyse complète de chaque carte publiée est calculée une fois à l'avance, et s'affiche dès qu'on lance l'analyse avec les réglages par défaut. Une carte déposée, une région sélectionnée ou un changement de réglage déclenchent un calcul à la demande.
+Les fonds de carte, les bâtiments et les altitudes viennent de la Géoplateforme de l'IGN, qui ne demande aucune clé d'accès \citep{ign_geoplateforme}. Le bâti et le relief d'une carte sont téléchargés une fois, puis gardés sur le serveur. L'analyse complète de chaque carte publiée est calculée une fois à l'avance, avec ses comparaisons aux autres opérateurs et trimestres, et rechargée en une fraction de seconde. Une carte déposée, une région sélectionnée ou un changement de réglage déclenchent un calcul à la demande.
 
-Toute l'installation tient dans un seul script, qui fonctionne sur n'importe quel serveur Ubuntu : il installe Python et Caddy, télécharge les cartes de La Réunion sur data.arcep.fr, déclare les services et ouvre le pare-feu. La mise à jour consiste à envoyer la nouvelle version sur la machine et à relancer ce script ; les cartes et les résultats déjà calculés sont conservés. L'outil peut aussi tourner sur un ordinateur personnel, sans serveur. Le guide d'installation, livré avec le code, décrit les deux cas.
+Toute l'installation tient dans un seul script, qui fonctionne sur n'importe quel serveur Ubuntu : il installe Python et Caddy, télécharge les cartes de La Réunion sur data.arcep.fr, déclare les services et ouvre le pare-feu. La mise à jour consiste à envoyer la nouvelle version sur la machine et à relancer ce script ; les cartes et les résultats déjà calculés sont conservés. L'administration se fait à distance, par une console sécurisée (SSH) et par transfert de fichiers (SFTP).
 
 \subsection{Outils utilisés}
 

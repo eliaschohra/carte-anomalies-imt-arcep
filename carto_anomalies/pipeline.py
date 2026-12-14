@@ -25,7 +25,7 @@ from . import controle as ctrl
 from .descripteurs import SEUILS_DEFAUT, ResultatDescripteurs, calculer_descripteurs
 from . import explication as expl
 from .justification import TYPES, justifier
-from .lecture import JeuCouverture, lire_couverture
+from .lecture import JeuCouverture, cote_source_m, lire_couverture
 from .objets import Objets
 from .maillage import PAS_DEFAUT, Maillage, creer_maillage
 from .rasterisation import Grille, choisir_resolution, marquer_exterieur, nettoyer_crenelage, rasteriser_niveaux
@@ -99,17 +99,18 @@ class Analyse:
     def _explic(self):
         """Cause plausible par maille et score affiché (baissé si la cause
         est plausible). Recalculé à la demande : ça ne coûte rien."""
-        regles = getattr(self.params, "regles", None) or {}
-        cle = (id(self.S), id(self.contexte), tuple(sorted(regles.items())))
-        if getattr(self, "_explic_cache", (None,))[0] != cle:
-            cause, texte = expl.expliquer(self.S.type_principal, getattr(self, "contexte", None), regles)
-            self._explic_cache = (cle, cause, texte, expl.ajuster(self.S.proba, cause, regles))
-        return self._explic_cache[1:]
+        # Depuis le 17 novembre 2026, le terrain n'explique plus rien
+        # automatiquement : baisser le score des anomalies « explicables » (bâti,
+        # relief) faisait aussi disparaître de vraies anomalies. Le bâti et le
+        # relief restent affichés dans le détail de chaque maille, à titre
+        # d'information, et le score est celui des détecteurs, tel quel.
+        n = len(self.S.proba)
+        vide = np.full(n, "", dtype=object)
+        return vide, vide, self.S.proba
 
     @property
     def proba(self) -> np.ndarray:
-        """Score affiché : le score des détecteurs, baissé pour les anomalies
-        qui ont une explication plausible sur le terrain."""
+        """Score affiché : le score des détecteurs."""
         return self._explic()[2]
 
     def classement(self) -> np.ndarray:
@@ -162,27 +163,45 @@ class Analyse:
 
     def objets_maille(self, i: int, geometrie: bool = True) -> list:
         """Objets d'anomalie d'une maille, du plus rare au moins rare."""
+        self._completer_objets()
         return [self._objet_public(j, geometrie) for j in self.O.par_maille.get(i, [])] if self.O else []
 
+    def _completer_objets(self) -> None:
+        # Analyses préparées avant l'ajout des objets de morcellement.
+        if self.O is not None and hasattr(self.O, "completer"):
+            self.O.completer()
+
     def _objet_public(self, j: int, geometrie: bool = True) -> dict:
+        self._completer_objets()
         o = self.O.table[j]
         d = {k: v for k, v in o.items() if k not in ("geo", "cotes", "x", "y")}
         lon, lat = self._wgs84().transform(o["x"], o["y"])
         d["centre"] = [float(lon), float(lat)]
         if geometrie:
-            d["geometrie"] = shapely.geometry.mapping(self._lonlat(self.O.geometrie(j)))
+            d["geometrie"] = shapely.geometry.mapping(self._lonlat(self._contour(self.O.geometrie(j))))
         return d
+
+    def _contour(self, geom):
+        """Géométrie dessinée pour un objet sur la carte : ses pixels eux-mêmes
+        (ou la ligne de la frontière, pour une discontinuité rectiligne), sans
+        marge autour. L'interface les colorie de la couleur du type ; un fin
+        liseré blanc les détache de la couverture. Sur les cartes de
+        métropole, dessinées à la grille d'origine (environ 43 x 62 m), les
+        pixels de 10 m de l'objet peuvent déborder un peu d'une case affichée."""
+        return geom
 
     def liste_objets(self, type_: str | None = None, limite: int = 1500) -> list:
         """Tous les objets de la zone, triés par rareté, sans géométrie."""
         if not self.O:
             return []
+        self._completer_objets()
         ids = [o["id"] for o in self.O.table if (type_ is None or o["type"] == type_)]
         ids.sort(key=lambda j: self.O.table[j]["rarete"])
         return [self._objet_public(j, geometrie=False) for j in ids[:limite]]
 
     # -- sorties pour l'interface ------------------------------------------
     def resume(self) -> dict:
+        self._completer_objets()
         sc = self.R.a_scorer
         p = self.S.proba
         return {
@@ -213,9 +232,29 @@ class Analyse:
             "types": TYPES,
             "modeles": list(MODELES),
             "repartition_scores": np.histogram(p[sc], bins=20, range=(0, 1))[0].tolist(),
+            "sensibilite": self.sensibilite(),
             "objets": self.O.resume() if self.O else {},
             "comparaisons": self.comparaisons,
         }
+
+    def sensibilite(self) -> dict:
+        """Nombre de mailles signalées pour chaque score de signalement entre
+        0,50 et 0,99, en tout et par type : la courbe demandée par l'Arcep
+        pour choisir un seuil en connaissance de cause (onglet Score)."""
+        sc = self.R.a_scorer
+        p = np.asarray(self.S.proba)[sc]
+        t = np.asarray(self.S.type_principal).astype(str)[sc]
+        seuils = np.round(np.arange(0.50, 0.995, 0.01), 2)
+
+        def compte(x):
+            x = np.sort(x)
+            return (len(x) - np.searchsorted(x, seuils - 1e-9, side="left")).astype(int).tolist()
+
+        par_type = {}
+        for ty in np.unique(t[p >= 0.5]):
+            if ty:
+                par_type[str(ty)] = compte(p[t == ty])
+        return {"seuils": seuils.tolist(), "total": compte(p), "par_type": par_type}
 
     def couleurs(self) -> tuple[np.ndarray, np.ndarray]:
         """Couleur de remplissage de chaque maille : mélange des teintes des
@@ -353,7 +392,10 @@ class Analyse:
             from pyproj import Transformer
 
             f.merc = Transformer.from_crs(3857, self.jeu.crs, always_xy=True)
-        return tuile(self.L, self.grille, f.merc, z, x, y, masque=masque)
+        from .lecture import grille_affichage
+
+        source = grille_affichage(getattr(self.jeu, "pixel_source", None), self.grille.res)
+        return tuile(self.L, self.grille, f.merc, z, x, y, masque=masque, source=source)
 
     def emprise_geo(self) -> list:
         minx, miny, maxx, maxy = self.grille.emprise
@@ -372,7 +414,6 @@ class Analyse:
         data = {
             "score": self.proba,
             "score_detecteurs": self.S.proba,
-            "explicable": self._explic()[0].astype(str),
             "explication": self._explic()[1].astype(str),
             "consensus": self.S.consensus,
             "type": self.S.type_principal.astype(str),
@@ -425,19 +466,20 @@ class Analyse:
             return chemin.read_bytes()
 
     def exporter_excel(self, url_outil: str | None = None) -> bytes:
-        """Classeur Excel pour l'équipe de l'Arcep, trois feuilles :
+        """Classeur Excel pour l'équipe et pour l'Arcep, fait pour être trié à
+        la main.
 
-        - « Anomalies » : une ligne par maille signalée, dans l'ordre du
-          classement, avec sa phrase d'explication, son objet principal, ses
-          coordonnées GPS, un lien vers la photo aérienne sur Géoportail et un
-          lien qui rouvre la maille dans l'outil ;
-        - « Objets » : chaque objet d'anomalie de ces mailles, avec sa mesure
-          et sa rareté ;
-        - « Réglages » : la carte et les réglages qui ont produit la liste,
-          pour savoir d'où elle vient.
-        Chaque feuille commence par le titre de la carte (opérateur,
-        technologie, trimestre, territoire). Les colonnes sont filtrables et
-        le titre et les en-têtes restent visibles quand on descend.
+        Une donnée par colonne, et dans les colonnes chiffrées, rien que des
+        nombres : l'unité et le sens sont dans le titre de la colonne (« Score
+        (0 à 1) », « Longueur (m) », « Explicable (1 = oui) »). Chaque tableau
+        commence en ligne 1 et est un vrai tableau Excel : cliquer sur la
+        flèche d'un titre trie ou filtre, sans casser les lignes.
+
+        - « Anomalies » : une ligne par maille signalée ;
+        - « Objets » : une ligne par objet d'anomalie de ces mailles ;
+        - « À lire » : d'où vient la liste (carte, zone, réglages) et le sens
+          de chaque colonne.
+        Ces trois feuilles s'ouvrent aussi dans Google Sheets et LibreOffice.
         """
         import datetime
         import io
@@ -446,6 +488,10 @@ class Analyse:
         from openpyxl import Workbook
         from openpyxl.styles import Alignment, Font, PatternFill
         from openpyxl.utils import get_column_letter
+        from openpyxl.worksheet.table import Table, TableStyleInfo
+
+        from .descripteurs import DESCRIPTEURS
+        from .justification import LIBELLES
 
         PETROLE, BLANC, GRIS = "206068", "FFFFFF", "6B7280"
         LIEN = Font(color=PETROLE, underline="single")
@@ -456,21 +502,9 @@ class Analyse:
         attr = self.jeu.attributs or {}
         nom = Path(self.jeu.chemin).name
         titre = titre_carte(attr, nom)
-        if self.zone is not None:
-            zone_txt = f"région sélectionnée de {self.zone.area / 1e6:,.0f} km²".replace(",", " ")
-        else:
-            zone_txt = "toute la carte"
+        zone_txt = f"région sélectionnée de {self.zone.area / 1e6:,.0f} km²".replace(",", " ") if self.zone is not None else "toute la carte"
         aujourd_hui = datetime.date.today()
-        sous_titre = (
-            f"Zone analysée : {zone_txt} · {len(signalees)} mailles signalées (score ≥ {str(round(self.params.seuil, 2)).replace('.', ',')}) "
-            f"sur {r['n_comparees']} comparées · mailles de {r['pas']:.0f} m · "
-            f"réglages {'par défaut' if r.get('par_defaut') else 'modifiés'} · exporté le {aujourd_hui:%d/%m/%Y}"
-        )
-        note = (
-            "« Outil » rouvre la carte dans l'outil, centrée sur la maille (analyse aux réglages par défaut). "
-            "« Photo » ouvre la photo aérienne sur Géoportail."
-            if url_outil else "« Photo » ouvre la photo aérienne sur Géoportail."
-        )
+        contexte = bool(getattr(self, "contexte", None))
 
         def lien_outil(lon, lat):
             return f"{url_outil}?carte={quote(nom)}&lon={lon:.5f}&lat={lat:.5f}" if url_outil else None
@@ -478,99 +512,193 @@ class Analyse:
         def geoportail(lon, lat):
             return f"https://www.geoportail.gouv.fr/carte?c={lon:.5f},{lat:.5f}&z=17&l0=ORTHOIMAGERY.ORTHOPHOTOS::GEOPORTAIL:OGC:WMTS(1)&permalink=yes"
 
+        def nombre(v, chiffres=None):
+            """Nombre propre pour une cellule, ou cellule vide."""
+            if v is None or (isinstance(v, float) and not np.isfinite(v)):
+                return None
+            v = float(v)
+            if chiffres is None:
+                return int(round(v)) if abs(v - round(v)) < 1e-9 else v
+            return round(v, chiffres) if chiffres else int(round(v))
+
         wb = Workbook()
         wb.properties.title = f"Anomalies de couverture : {titre}"
-        wb.properties.subject = sous_titre
         wb.properties.creator = "Outil de détection d'anomalies (IMT Atlantique pour l'Arcep)"
 
-        def feuille(ws, entetes, lignes, largeurs, liens=(), avec_note=False):
-            """Titre sur trois lignes, puis le tableau. `liens` : numéros de
-            colonnes (à partir de 1) dont la valeur est une adresse web."""
-            ws.append([f"Anomalies de couverture : {titre}"])
-            ws.append([sous_titre])
-            ws.append([note if avec_note else ""])
-            ws["A1"].font = Font(bold=True, size=14, color=PETROLE)
-            ws["A2"].font = Font(size=10, color=GRIS)
-            ws["A3"].font = Font(size=10, italic=True, color=GRIS)
-            ws.row_dimensions[1].height = 22
-            h = 4
-            ws.append(entetes)
-            for c in ws[h]:
-                c.font = Font(bold=True, color=BLANC)
-                c.fill = PatternFill("solid", fgColor=PETROLE)
-                c.alignment = Alignment(vertical="center", wrap_text=True)
+        def tableau(ws, nom_table, colonnes, lignes):
+            """colonnes : (titre, largeur, format) ; format « lien » pour une
+            adresse web, « texte » pour une phrase, sinon un format de nombre
+            Excel (« 0 », « 0.00 », « 0.00000 »...)."""
+            ws.append([c[0] for c in colonnes])
             for ligne in lignes:
                 ws.append(ligne)
-            for j, w in enumerate(largeurs, 1):
-                ws.column_dimensions[get_column_letter(j)].width = w
-            for row in ws.iter_rows(min_row=h + 1):
-                for c in row:
-                    c.alignment = Alignment(vertical="top", wrap_text=isinstance(c.value, str) and len(c.value) > 40)
-                    if c.column in liens and c.value:
-                        c.hyperlink, c.value, c.font = c.value, "ouvrir", LIEN
-            ws.freeze_panes = f"A{h + 1}"
-            ws.auto_filter.ref = f"A{h}:{get_column_letter(len(entetes))}{max(ws.max_row, h + 1)}"
-            ws.print_title_rows = f"1:{h}"
+            n = ws.max_row
+            for j, (_, largeur, fmt) in enumerate(colonnes, 1):
+                lettre = get_column_letter(j)
+                ws.column_dimensions[lettre].width = largeur
+                tete = ws.cell(row=1, column=j)
+                tete.font = Font(bold=True, color=BLANC)
+                tete.fill = PatternFill("solid", fgColor=PETROLE)
+                tete.alignment = Alignment(vertical="center", wrap_text=True)
+                for rr in range(2, n + 1):
+                    c = ws.cell(row=rr, column=j)
+                    if fmt == "lien":
+                        if c.value:
+                            c.hyperlink, c.value, c.font = c.value, "ouvrir", LIEN
+                    elif fmt == "texte":
+                        # Une ligne par maille, même pour les longues phrases :
+                        # le tableau reste lisible d'un coup d'œil ; la phrase
+                        # entière se lit dans la barre de formule.
+                        c.alignment = Alignment(vertical="top", wrap_text=False)
+                    else:
+                        c.number_format = fmt
+                        c.alignment = Alignment(vertical="top")
+            ws.row_dimensions[1].height = 92
+            ws.freeze_panes = "C2" if nom_table == "Anomalies" else "B2"
+            if n >= 2:
+                t = Table(displayName=nom_table, ref=f"A1:{get_column_letter(len(colonnes))}{n}")
+                t.tableStyleInfo = TableStyleInfo(name="TableStyleLight9", showRowStripes=True)
+                ws.add_table(t)
+            else:
+                ws.auto_filter.ref = f"A1:{get_column_letter(len(colonnes))}1"
             ws.page_setup.orientation = "landscape"
-            ws.page_setup.fitToWidth = 1
-            ws.page_setup.fitToHeight = 0
+            ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
             ws.sheet_properties.pageSetUpPr.fitToPage = True
-            return h
+            ws.print_title_rows = "1:1"
 
-        # 1. Anomalies
-        ws = wb.active
-        ws.title = "Anomalies"
+        # 1. Anomalies : une maille par ligne -----------------------------
+        cols = [
+            ("Rang (1 = la plus suspecte)", 10, "0"),
+            ("Maille (numéro)", 10, "0"),
+            ("Score (0 à 1)", 9, "0.000"),
+            ("Type principal", 20, "texte"),
+            ("Détecteurs d'accord (sur 3)", 11, "0"),
+            ("Latitude (degrés)", 11, "0.00000"),
+            ("Longitude (degrés)", 11, "0.00000"),
+            ("Très bonne couverture (% de la maille)", 12, "0.0"),
+            ("Bonne couverture (% de la maille)", 12, "0.0"),
+            ("Couverture limitée (% de la maille)", 12, "0.0"),
+            ("Pas de couverture (% de la maille)", 12, "0.0"),
+        ] + [(f"{LIBELLES[k]} : rareté (centile, 0 à 100)", 12, "0") for k in DESCRIPTEURS] + [
+            ("Objets d'anomalie (nombre)", 10, "0"),
+            ("Objet principal : type", 20, "texte"),
+            ("Objet principal : longueur (m)", 11, "0"),
+            ("Objet principal : largeur (m)", 11, "0"),
+            ("Objet principal : surface (m²)", 11, "0"),
+            ("Objet principal : rareté (% des objets au moins aussi marqués)", 13, "0.00"),
+        ]
+        if contexte:
+            cols += [("Bâti (% de la maille)", 10, "0.0"), ("Bâtiments (nombre)", 10, "0"), ("Dénivelé (m)", 10, "0")]
+        cols += [("Ce qui rend la maille suspecte", 60, "texte"), ("Photo aérienne (Géoportail)", 11, "lien")]
+        if url_outil:
+            cols.append(("Rouvrir dans l'outil", 11, "lien"))
+
         lignes, objets = [], []
         for i in signalees:
             d = self.detail(i, geometrie=False)
             lon, lat = d["centre"]
-            crit = max(d.get("criteres", []), key=lambda c: c.get("part", 0), default={})
-            obj = d["objets"][0] if d["objets"] else None
+            crits = {c["nom"]: c for c in d.get("criteres", [])}
+            principal = max(d.get("criteres", []), key=lambda c: c.get("part", 0), default={})
+            obj = d["objets"][0] if d["objets"] else {}
+            fr = d["fractions"]
             ligne = [
-                d["rang"], i, round(d["p"], 3), d["type"], "oui" if d["cause"] else "non", d["explication"] or "",
-                crit.get("texte", ""), obj["texte"] if obj else "", round(lat, 5), round(lon, 5),
-                round(100 * d["fractions"]["TBC"], 1), round(100 * d["fractions"]["BC"], 1), round(100 * d["fractions"]["CL"], 1),
-                round(100 * d["fractions"]["rien"], 1), geoportail(lon, lat),
+                d["rang"], i, nombre(d["p"], 3), d["type"], d.get("consensus"),
+                nombre(lat, 5), nombre(lon, 5),
+                nombre(100 * fr["TBC"], 1), nombre(100 * fr["BC"], 1), nombre(100 * fr["CL"], 1), nombre(100 * fr["rien"], 1),
+            ] + [nombre(100 * crits[k]["percentile"], 0) if k in crits else None for k in DESCRIPTEURS] + [
+                len(d["objets"]), obj.get("type"), nombre(obj.get("longueur_m"), 0), nombre(obj.get("largeur_m"), 0),
+                nombre(obj.get("surface_m2"), 0), nombre(100 * obj["rarete"], 2) if obj.get("rarete") is not None else None,
             ]
+            if contexte:
+                c = d.get("contexte") or {}
+                ligne += [nombre(100 * c["part_bati"], 1) if c.get("part_bati") is not None else None, c.get("n_batiments"), nombre(c.get("denivele"), 0)]
+            ligne += [principal.get("texte", ""), geoportail(lon, lat)]
             if url_outil:
                 ligne.append(lien_outil(lon, lat))
             lignes.append(ligne)
             for o in d["objets"]:
                 olon, olat = o["centre"]
-                mesure = ", ".join(
-                    f"{lib} {o[k]:.0f} {u}" for k, lib, u in (("longueur_m", "longueur", "m"), ("largeur_m", "largeur", "m"), ("surface_m2", "surface", "m²")) if o.get(k)
-                )
-                lo = [i, d["rang"], o["type"], mesure, f"{o.get('rare_n', '')} sur {o.get('rare_total', '')}", o["texte"], round(olat, 5), round(olon, 5), geoportail(olon, olat)]
+                lo = [
+                    i, d["rang"], o["type"], nombre(o.get("longueur_m"), 0), nombre(o.get("largeur_m"), 0), nombre(o.get("surface_m2"), 0),
+                    o.get("niv_a"), o.get("niv_b"), o.get("rare_n"), o.get("rare_total"),
+                    nombre(100 * o["rarete"], 2) if o.get("rarete") is not None else None,
+                    nombre(olat, 5), nombre(olon, 5), o.get("texte", ""), geoportail(olon, olat),
+                ]
                 if url_outil:
                     lo.append(lien_outil(olon, olat))
                 objets.append(lo)
-        entetes = ["Rang", "Maille", "Score", "Type", "Explicable", "Explication par le terrain", "Ce qui rend la maille suspecte", "Objet principal",
-                   "Latitude", "Longitude", "Très bonne (%)", "Bonne (%)", "Limitée (%)", "Aucune (%)", "Photo"]
-        largeurs = [7, 9, 8, 22, 11, 30, 60, 60, 11, 11, 10, 10, 10, 10, 9]
-        liens = (15, 16) if url_outil else (15,)
+
+        ws = wb.active
+        ws.title = "Anomalies"
+        tableau(ws, "Anomalies", cols, lignes)
+
+        # 2. Objets : un objet d'anomalie par ligne ---------------------------
+        cols_o = [
+            ("Maille (numéro)", 10, "0"), ("Rang de la maille", 10, "0"), ("Type", 22, "texte"),
+            ("Longueur (m)", 10, "0"), ("Largeur (m)", 10, "0"), ("Surface (m²)", 10, "0"),
+            ("Niveau dedans, ou au nord / à l'ouest d'une frontière (0 = aucune à 3 = très bonne)", 15, "0"),
+            ("Niveau autour, ou au sud / à l'est d'une frontière (0 = aucune à 3 = très bonne)", 15, "0"),
+            ("Objets au moins aussi marqués (nombre)", 12, "0"), ("Objets de ce type dans la zone (nombre)", 12, "0"),
+            ("Rareté (% des objets au moins aussi marqués)", 12, "0.00"),
+            ("Latitude (degrés)", 11, "0.00000"), ("Longitude (degrés)", 11, "0.00000"),
+            ("Description", 70, "texte"), ("Photo aérienne (Géoportail)", 11, "lien"),
+        ]
         if url_outil:
-            entetes.append("Outil")
-            largeurs.append(9)
-        h = feuille(ws, entetes, lignes, largeurs, liens, avec_note=True)
-        for rr in range(h + 1, ws.max_row + 1):
-            ws.cell(row=rr, column=3).number_format = "0.00"
-            ws.cell(row=rr, column=9).number_format = ws.cell(row=rr, column=10).number_format = "0.00000"
-        # 2. Objets
-        entetes = ["Maille", "Rang de la maille", "Type", "Mesure", "Au moins aussi marqués", "Description", "Latitude", "Longitude", "Photo"]
-        largeurs = [9, 10, 22, 34, 22, 80, 11, 11, 9]
-        if url_outil:
-            entetes.append("Outil")
-            largeurs.append(9)
-        feuille(wb.create_sheet("Objets"), entetes, objets, largeurs, liens=(9, 10) if url_outil else (9,), avec_note=True)
-        # 3. Réglages
+            cols_o.append(("Rouvrir dans l'outil", 11, "lien"))
+        tableau(wb.create_sheet("Objets"), "Objets", cols_o, objets)
+
+        # 3. À lire : d'où vient la liste et le sens des colonnes -------------
+        wl = wb.create_sheet("À lire")
+        wl.column_dimensions["A"].width, wl.column_dimensions["B"].width = 46, 90
+        wl.append([f"Anomalies de couverture : {titre}"])
+        wl["A1"].font = Font(bold=True, size=14, color=PETROLE)
+        wl.append([f"{len(signalees)} mailles signalées (score au moins {self.params.seuil:.2f}) sur {r['n_comparees']} comparées, exporté le {aujourd_hui:%d/%m/%Y}".replace(".", ",", 1)])
+        wl["A2"].font = Font(size=10, color=GRIS)
+        wl.append([])
+
+        def section(t):
+            wl.append([t])
+            wl.cell(row=wl.max_row, column=1).font = Font(bold=True, color=PETROLE, size=12)
+
+        def ligne_lire(a, b):
+            wl.append([a, b])
+            wl.cell(row=wl.max_row, column=1).font = Font(bold=True)
+            wl.cell(row=wl.max_row, column=2).alignment = Alignment(wrap_text=True, vertical="top", horizontal="left")
+
+        section("Comment s'en servir")
+        ligne_lire("Trier", "Cliquer sur la flèche d'un titre de colonne, puis « Trier du plus petit au plus grand » (ou l'inverse). Les lignes restent entières.")
+        ligne_lire("Filtrer", "Même flèche : par exemple « Type principal » = Bande fine, ou « Score » supérieur à 0,95.")
+        ligne_lire("Chiffres", "Les colonnes chiffrées ne contiennent que des nombres ; l'unité est dans le titre. Une case vide veut dire « sans objet ».")
+        ligne_lire("Liens", "« ouvrir » mène à la photo aérienne sur Géoportail, ou rouvre la maille dans l'outil (analyse aux réglages par défaut).")
+        wl.append([])
+        section("Carte et réglages")
         reglages = [
-            ["Carte", titre], ["Fichier", nom], ["Opérateur", attr.get("operateur_commercial", "")], ["Technologie", attr.get("techno", "")],
-            ["Usage", attr.get("usage", "")], ["Territoire", attr.get("dept", "")], ["Fin du trimestre", attr.get("date", "")],
-            ["Zone analysée", zone_txt], ["Mailles", r["n_mailles"]], ["Mailles comparées", r["n_comparees"]],
-            ["Pas des mailles (m)", r["pas"]], ["Forme des mailles", r.get("forme", "hexagone")], ["Seuil de signalement", self.params.seuil],
-            ["Mailles signalées", len(signalees)], ["Réglages", "par défaut" if r.get("par_defaut") else "modifiés"],
-        ] + [[f"Seuil : {k}", v] for k, v in r.get("seuils", {}).items()] + [["Exporté le", aujourd_hui.isoformat()]]
-        feuille(wb.create_sheet("Réglages"), ["Paramètre", "Valeur"], reglages, [34, 60])
+            ("Carte", titre), ("Fichier", nom), ("Opérateur", attr.get("operateur_commercial", "")), ("Technologie", attr.get("techno", "")),
+            ("Usage", attr.get("usage", "")), ("Territoire", attr.get("dept", "")), ("Fin du trimestre", attr.get("date", "")),
+            ("Zone analysée", zone_txt), ("Mailles", r["n_mailles"]), ("Mailles comparées", r["n_comparees"]),
+            ("Taille des mailles (m)", r["pas"]), ("Forme des mailles", r.get("forme", "hexagone")), ("Score de signalement (0 à 1)", self.params.seuil),
+            ("Mailles signalées", len(signalees)), ("Réglages", "par défaut" if r.get("par_defaut") else "modifiés"),
+        ] + [(f"Seuil modifié : {k}", v) for k, v in r.get("seuils", {}).items() if k in SEUILS_DEFAUT and v != SEUILS_DEFAUT[k]]
+        for a_, b_ in reglages:
+            ligne_lire(a_, b_)
+        wl.append([])
+        section("Sens des colonnes de la feuille Anomalies")
+        sens = {
+            "Rang (1 = la plus suspecte)": "Ordre du classement de l'outil, du score le plus élevé au plus bas.",
+            "Score (0 à 1)": "Probabilité que la maille soit anormale selon les trois détecteurs réunis (ECOD, Isolation Forest, kNN).",
+            "Détecteurs d'accord (sur 3)": "Nombre de détecteurs qui jugent, chacun seul, la maille plus probablement anormale que normale.",
+            "… : rareté (centile, 0 à 100)": "Pour chacun des sept critères, part des mailles de la carte où il est moins marqué : 99 = plus marqué que dans 99 % des mailles.",
+            "Objet principal : …": "L'objet d'anomalie le plus rare de la maille (bande, frontière droite, zone isolée...) et sa taille.",
+            "Rareté (% des objets au moins aussi marqués)": "Part des objets du même type, dans la zone, au moins aussi grands : plus c'est petit, plus l'objet est exceptionnel.",
+        }
+        for a_, b_ in sens.items():
+            ligne_lire(a_, b_)
+        wl.page_setup.fitToWidth, wl.page_setup.fitToHeight = 1, 0
+        wl.sheet_properties.pageSetUpPr.fitToPage = True
+        wb.move_sheet("À lire", offset=-2)
+        wb.active = wb.sheetnames.index("Anomalies")
+        for w in wb.worksheets:
+            w.sheet_view.tabSelected = w.title == "Anomalies"
         buf = io.BytesIO()
         wb.save(buf)
         return buf.getvalue()
@@ -607,7 +735,7 @@ def analyser(jeu: JeuCouverture, zone=None, params: Parametres | None = None, pr
     durees["maillage"] = round(time.time() - t, 2)
 
     t = time.time()
-    R = calculer_descripteurs(L, grille, maillage, jeu.binaire, etape("desc", 0.25, 0.75), seuils=params.seuils)
+    R = calculer_descripteurs(L, grille, maillage, jeu.binaire, etape("desc", 0.25, 0.75), seuils=params.seuils, cote_source=cote_source_m(getattr(jeu, "pixel_source", None)))
     durees["descripteurs"] = round(time.time() - t, 2)
 
     t = time.time()
@@ -630,7 +758,7 @@ def analyser(jeu: JeuCouverture, zone=None, params: Parametres | None = None, pr
         if progression:
             progression("Contrôle : injection d'anomalies synthétiques", 0.82)
         L2, poses = ctrl.injecter(L, grille, maillage, R, S)
-        R2 = calculer_descripteurs(L2, grille, maillage, jeu.binaire, etape("ctrl", 0.82, 0.97), seuils=params.seuils)
+        R2 = calculer_descripteurs(L2, grille, maillage, jeu.binaire, etape("ctrl", 0.82, 0.97), seuils=params.seuils, cote_source=cote_source_m(getattr(jeu, "pixel_source", None)))
         S2 = scorer(R2.X, R2.a_scorer, ignorer=ignorer, poids=params.poids, poids_modeles=params.poids_modeles)
         O2 = Objets(L2, R2, grille, maillage, jeu.binaire)
         a.controle = ctrl.evaluer(poses, R2, S2, O2, params.seuil)

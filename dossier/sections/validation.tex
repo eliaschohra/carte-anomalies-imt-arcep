@@ -1,6 +1,8 @@
 \section{Validation}\label{sec:validation}
 
-Sans liste d'anomalies validées, la précision et le rappel ne sont pas calculables. On vérifie donc les propriétés qu'un bon outil doit avoir \citep{campos2016} : réagir aux défauts qu'on sait fabriquer et les nommer correctement \citep{emmott2013}, et ne pas dépendre d'un seul détecteur. La dernière étape est la relecture des résultats par les équipes de l'Arcep. Les expériences sont rejouables par la commande \texttt{python -m carto\_anomalies.experiences}.
+\subsection{Ce qu'on peut prouver sans étiquettes}
+
+Sans liste d'anomalies validées, la précision et le rappel ne sont pas calculables. On vérifie donc, une par une, les propriétés qu'un bon outil doit avoir \citep{campos2016} : réagir aux défauts qu'on sait fabriquer et les nommer correctement \citep{emmott2013}, ne manquer aucune zone isolée réelle de la carte, n'avoir aucun critère inutile, donner un classement stable, ne pas dépendre d'un seul détecteur, et distinguer ce qui vient du terrain de ce qui vient du calcul. Toutes les expériences sont rejouables par la commande \texttt{python -m carto\_anomalies.experiences}.
 
 Elles portent sur la 4G de ZEOP au deuxième trimestre 2026, sur toute l'île, à \ResolutionNative~m, avec des mailles de \PasAuto~m : \NbMailles{} mailles, dont \NbComparees{} comparées. Avec les réglages par défaut, \NbAnomalies{} mailles dépassent le seuil de 0,9.
 
@@ -20,7 +22,33 @@ On choisit des mailles saines (score inférieur à 0,3), on y fabrique un défau
 
 \InjDetectes{} défauts sur \InjTotal{} sont signalés et \InjTypes{} sont affichés avec le bon type. Le rang médian est la position de la maille abîmée dans le classement de toutes les mailles, en pourcentage : les défauts injectés se retrouvent tout en haut de la liste.
 
-Ce test a ses limites, et on préfère les dire. Il montre que l'outil retrouve les défauts tels qu'on sait les décrire ; il ne dit rien de ceux qu'on n'a pas imaginés. Les premières versions du test nous ont d'ailleurs corrigés : notre premier défaut « transition brutale » était un petit rectangle sans couverture, que l'outil appelait « zone isolée », et il avait raison. Une transition est une frontière, pas une petite zone ; on a changé le défaut injecté.
+\subsection{Seconde vérification des zones isolées}
+
+Les critères travaillent sur le raster reconstitué, composante par composante. Pour s'assurer qu'aucune zone isolée réelle de la carte n'échappe à l'outil, on les recherche une seconde fois par un chemin entièrement différent : directement dans les polygones publiés. Chaque anneau intérieur d'un polygone est un trou entouré à 100~\% par le niveau de ce polygone. On garde les trous de 400~m² à 5~ha dont au moins 30~\% de la surface est à deux niveaux ou plus du niveau qui les entoure, puis on regarde ce que l'outil en a fait.
+
+Sur la 4G de ZEOP, cette recherche trouve 74 trous. L'outil en marque 22 comme zones isolées, dont les deux carrés de 90~m de la figure ci-dessous. 43 sont des creux où un petit cœur de couverture limitée est posé dans de la très bonne couverture : l'outil compte ce cœur comme un confetti, et ils pèsent dans le morcellement de leur maille. Les 9 derniers sont des creux en dégradé : un anneau de bonne couverture fait la transition entre la très bonne couverture et un cœur de couverture limitée, ce qui est la forme attendue d'un signal qui faiblit ; cinq d'entre eux sont de toute façon dans une maille signalée pour une autre raison.
+
+C'est cette vérification qui a fixé deux règles du critère des zones isolées. Une zone plus courte qu'une bande fine ne peut pas en être une : un petit amas en L de cinq pixels reste une zone isolée, même si sa largeur moyenne est sous deux pixels. Et une zone peut mêler deux niveaux : un carré de couverture limitée parsemé de pixels sans couverture n'est entouré, morceau par morceau, par aucun niveau unique, mais pris d'un seul tenant il l'est.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{verif_zones}
+\caption{À gauche, ce que l'outil fait des 74 trous trouvés directement dans les polygones publiés. À droite, deux carrés de 90~m de côté retrouvés par cette vérification : un carré de couverture limitée et sans couverture dans la très bonne couverture (maille 3\,103), et un carré sans couverture et en couverture limitée dans la bonne couverture (maille 7\,707).}
+\end{figure}
+
+\subsection{Chaque critère sert}
+
+On retire un critère à la fois et on regarde le rang médian des défauts injectés, ainsi que le recouvrement du haut du classement (1~\% des mailles) avec la version complète.
+
+\begin{table}[htbp]\centering\small
+\caption{Rang médian (en \% du classement, plus petit est mieux) des défauts injectés quand on retire un critère.}
+\input{tables/ablation}
+\end{table}
+
+Chaque défaut dépend du critère conçu pour lui. Sans les zones isolées, les trous injectés passent de \AblTrouAvec~\% à \AblTrouSans~\% ; sans les bandes fines, les bandes passent de \AblBandeAvec~\% à \AblBandeSans~\% ; sans les bords rectilignes, les coupures passent de \AblCoupureAvec~\% à \AblCoupureSans~\%. Ces trois critères ne sont donc pas redondants : aucun autre ne voit les défauts qu'ils visent. Les autres critères ont un effet faible sur les défauts injectés, puisqu'aucun défaut injecté ne leur correspond ; ils servent sur les cartes réelles, où ils portent le morcellement, les ruptures et les écarts au voisinage.
+
+\subsection{Stabilité}
+
+Isolation Forest est aléatoire. Avec dix graines différentes, le 1~\% des mailles les plus suspectes (\TopK{} mailles) se recouvre en moyenne à \JaccardGraines{} (indice de Jaccard, minimum \JaccardGrainesMin). En recalculant le modèle sur dix sous-échantillons de 80~\% des mailles, le recouvrement moyen est de \JaccardBoot{} et la corrélation de rang entre les scores reste de \SpearmanBoot{}. Le classement ne dépend donc ni du hasard ni des mailles présentes.
 
 \subsection{Accord des détecteurs}
 
@@ -29,18 +57,36 @@ Ce test a ses limites, et on préfère les dire. Il montre que l'outil retrouve 
 \caption{Corrélation de rang entre les trois détecteurs, sur toutes les mailles comparées.}
 \end{figure}
 
-Les trois détecteurs sont corrélés sans être identiques : entre \SpearmanMin{} et \SpearmanMax{}. Parmi les 5~\% de mailles les plus suspectes de chacun, ils en partagent entre \RecouvMin~\% et \RecouvMax~\% deux à deux. Ils ne regardent donc pas les données de la même façon, ce qui était le but : ECOD juge chaque critère séparément, Isolation Forest repère les combinaisons inhabituelles, et la distance aux plus proches voisins mesure l'isolement d'une maille dans l'espace des critères.
+Les trois détecteurs sont corrélés sans être identiques : entre \SpearmanMin{} et \SpearmanMax{}. Parmi les 5~\% de mailles les plus suspectes de chacun, ils en partagent entre \RecouvMin~\% et \RecouvMax~\% deux à deux. Toutes les mailles au-dessus de 0,9 sont au-dessus de 0,5 pour les trois détecteurs à la fois : le score final ne repose jamais sur un seul avis.
 
-Toutes les mailles au-dessus de 0,9 sont au-dessus de 0,5 pour les trois détecteurs à la fois : le score final ne repose jamais sur un seul avis.
+\subsection{Comparaison entre opérateurs et trimestres}
+
+\input{tables/croise}
+
+\subsection{Choisir le score de signalement}\label{seuil}
+
+Le score d'une maille est une probabilité estimée d'être atypique ; le seuil à partir duquel on la signale est un choix, pas un résultat. Pour le faire en connaissance de cause, l'outil trace, pour chaque valeur du seuil entre 0,50 et 0,99, le nombre de mailles qui seraient signalées, en tout et type par type (onglet « Score »). Dans l'outil l'échelle est logarithmique, pour lire aussi bien quelques milliers de mailles que quelques unités, et un clic sur la courbe prend la valeur choisie.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=\linewidth]{sensibilite}
+\caption{Nombre de mailles signalées selon le score de signalement, sur la 4G de ZEOP au deuxième trimestre 2026 (mailles de 500~m, réglages par défaut). Échelle linéaire.}
+\end{figure}
+
+La courbe est presque plate. Entre 0,67 et 0,97, le nombre de mailles signalées ne passe que de 157 à 148 : les détecteurs séparent nettement les mailles ordinaires, dont le score est proche de 0, des mailles atypiques, dont le score est proche de 1, et le choix exact du seuil dans cette plage change peu la liste. Sous 0,67 arrivent les « atypies combinées », des mailles dont aucun critère n'est extrême mais dont la combinaison est rare ; au-dessus de 0,97 partent surtout des bandes fines. Le seuil de 0,90 se trouve au milieu du palier, ce qui le rend robuste. Sur une autre carte la courbe peut avoir une autre forme : c'est pour cela qu'elle est calculée à chaque analyse plutôt que fixée une fois pour toutes.
+
+Les préréglages, eux, changent nettement la liste, parce qu'ils changent les seuils et les poids et non le seul score de signalement. Sur la même carte, l'analyse par défaut signale 153 mailles, dont 125 de bandes fines et de morcellement ; le préréglage « Optimisé » en garde 47, où les bandes fines ne sont plus que 9 ; le préréglage « Défauts de fabrication » en garde 13.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.92\linewidth]{presets}
+\caption{Mailles signalées par chaque préréglage, par type principal, sur la même carte. Le préréglage « Général » (score 0,75) en signale 156.}
+\end{figure}
 
 \subsection{Le regard des experts}
 
-Ces vérifications montrent que l'outil retrouve les défauts tels qu'on sait les décrire, sans dépendre d'un seul détecteur. La mesure de qualité qui compte reste la relecture par les équipes de l'Arcep, et l'outil est fait pour la rendre rapide :
-\begin{itemize}
-  \item chaque maille signalée a un numéro qui l'ouvre directement dans l'outil ;
-  \item l'export Excel liste les anomalies avec leur explication, leurs coordonnées, un lien vers la photo aérienne et un lien qui rouvre l'endroit dans l'outil ;
-  \item le rapport PDF met sous les yeux, pour les cas les plus suspects, la couverture au pixel près, la photo et le relief ;
-  \item les règles d'explication par le terrain, les seuils de chaque type et les poids du score sont réglables, pour que l'expert puisse les ajuster à ce qu'il observe.
-\end{itemize}
+Ces vérifications montrent que l'outil retrouve les défauts tels qu'on sait les décrire, de façon stable et sans dépendre d'un seul détecteur. La dernière mesure de qualité est la relecture par les équipes de l'Arcep, et l'outil est fait pour la rendre rapide : chaque maille signalée a un numéro qui l'ouvre directement dans l'outil, l'export Excel liste les anomalies avec leurs mesures, leurs coordonnées et un lien vers la photo aérienne, et le rapport PDF met sous les yeux, pour les cas les plus suspects, la couverture au pixel près, la photo et le relief.
 
-Ce qu'on attend de cette relecture est simple : savoir, pour le haut de la liste, quelles anomalies sont de vraies erreurs de la carte, lesquelles s'expliquent par le terrain, et lesquelles ne valent pas l'attention des équipes. Ces retours serviront à régler les poids de chaque type d'anomalie, puisque toutes n'ont pas la même importance pour l'Arcep. Toutes les expériences de cette page sont faites avec les réglages par défaut.
+Chaque anomalie peut aussi recevoir un avis : « vraie anomalie » ou « fausse alerte », avec un commentaire libre. Les avis sont gardés sur le serveur, avec la carte, la maille, ses critères et le préréglage utilisé, et s'exportent en un fichier CSV pour toutes les cartes. C'est la vérité terrain qui manquait au départ : avec quelques centaines d'avis, on pourra mesurer la précision de l'outil type par type, régler les préréglages sur des chiffres plutôt que sur notre regard, puis entraîner un modèle supervisé qui apprenne ce que l'Arcep considère comme un défaut. Toutes les expériences de cette page sont faites avec les réglages par défaut.
+
+\subsection{Ce qui n'a pas pu être validé}
+
+Deux vérifications envisagées n'ont pas abouti. La comparaison avec les mesures réelles de débit publiées en données ouvertes a été abandonnée : les mesures sont trop rares et trop concentrées sur les axes routiers pour juger une maille de 500~m, et elles mesurent un débit, quand la carte décrit une puissance reçue. Et la vérification sur la métropole reste partielle : le calcul de la France entière fonctionne, mais aucune anomalie de métropole n'a encore été relue une à une.

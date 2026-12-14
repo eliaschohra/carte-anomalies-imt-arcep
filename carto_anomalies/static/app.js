@@ -17,7 +17,10 @@ const LIBELLES = {
 // Mêmes couleurs que le surlignage des vignettes, pour qu'un type ait une seule couleur partout.
 const COULEUR_TYPE = {
   "Discontinuité rectiligne": "#141414", "Zone isolée": "#c41e5a", "Bande fine": "#e8aa14", "Transition brutale": "#d6602d",
+  Morcellement: "#7846a0",
 };
+// Couleurs des courbes de sensibilité (les types sans surlignage en ont une aussi).
+const COULEUR_COURBE = { ...COULEUR_TYPE, Morcellement: "#7846a0", "Écart au voisinage": "#2f7fb8", "Atypie combinée": "#8a8a8a" };
 const SURLIGNAGE = [
   [16, "#d6602d", "Transition brutale"], [2, "#c41e5a", "Zone isolée"], [1, "#e8aa14", "Bande fine"],
   [4, "#141414", "Bord rectiligne"], [8, "#7846a0", "Confetti"],
@@ -42,7 +45,7 @@ const etat = {
 const REGLAGES = [
   { type: "Discontinuité rectiligne", cle: "rect_longueur_m", libelle: "Longueur minimale d'une frontière droite", min: 100, max: 5000, pas: 50, unite: "m",
     bas: "On attrape des coupures plus courtes, mais un raster de 10 m produit naturellement des marches droites de 100 à 200 m : les fausses alertes montent vite.",
-    haut: "On ne garde que les très longues coupures, typiques d'une limite de tuile. Par défaut 1 km, à la demande de l'Arcep ; à La Réunion, la plus longue mesure 660 m." },
+    haut: "On ne garde que les très longues coupures, typiques d'une limite de tuile. Par défaut 500 m : à La Réunion, la plus longue mesure 660 m. Le kilomètre demandé par l'Arcep est repris par le préréglage « Défauts de fabrication ». Sur une carte de métropole, dont le pixel d'origine fait environ 43 x 62 m, la longueur est multipliée par la taille de ce pixel (500 m deviennent environ 2 km), comme la largeur des bandes : sinon le bord plat de formes naturelles, fait de gros pixels, remonterait." },
   { type: "Zone isolée", cle: "isole_surface_min_m2", libelle: "Surface minimale d'une zone", min: 100, max: 5000, pas: 100, unite: "m²",
     bas: "Des poches de quelques pixels deviennent des zones isolées au lieu de confettis : plus de détections, plus de bruit.",
     haut: "Seules les poches nettes restent ; les petites passent dans le morcellement." },
@@ -55,8 +58,8 @@ const REGLAGES = [
   { type: "Bande fine", cle: "bande_longueur_m", libelle: "Longueur minimale d'une bande", min: 20, max: 1000, pas: 10, unite: "m",
     bas: "Les petites lanières de quelques dizaines de mètres remontent. Utile pour regarder de près une zone, mais dans les zones bruitées et en ville, on retrouve vite des amas de pixels partout.",
     haut: "Seules les longues lanières restent, les plus typiques d'un défaut de découpage." },
-  { type: "Bande fine", cle: "bande_largeur_px", libelle: "Largeur maximale d'une bande", min: 1, max: 5, pas: 1, unite: "pixels",
-    bas: "À 1, seules les lanières d'un pixel de large comptent : les plus nettes, mais une bande de 20 m passe inaperçue.",
+  { type: "Bande fine", cle: "bande_largeur_px", libelle: "Largeur maximale d'une bande, en pixels de la carte d'origine", min: 1, max: 5, pas: 1, unite: "pixels",
+    bas: "À 1, seules les lanières d'un pixel d'origine de large comptent (10 m à La Réunion, environ 43 m en métropole) : les plus nettes, mais une bande de deux pixels passe inaperçue.",
     haut: "Des lanières plus larges sont acceptées : on attrape des défauts plus épais, mais aussi des couloirs naturels entre deux zones." },
   { type: "Bande fine", cle: "bande_part", libelle: "Part du bord occupée par un même niveau", min: 0.5, max: 1, pas: 0.05, unite: "",
     bas: "Une lanière coincée entre deux niveaux différents compte aussi : on retrouve les liserés normaux du dégradé du signal.",
@@ -169,7 +172,9 @@ const carte = new maplibregl.Map({
     ],
   },
 });
-carte.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+// Boussole : un clic remet le nord en haut et la carte à plat (clic droit
+// glissé ou Ctrl + glisser pour tourner ou incliner la carte).
+carte.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), "top-right");
 carte.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
 carte.doubleClickZoom.disable();
 
@@ -194,9 +199,15 @@ carte.on("load", () => {
   carte.addLayer({ id: "anom-pulse", type: "line", source: "mailles", filter: filtreAnomalies(true), paint: { "line-color": "#b8202e", "line-width": 3, "line-opacity": 0 } });
   carte.addLayer({ id: "choisi", type: "line", source: "mailles", filter: ["==", ["get", "i"], -1], paint: { "line-color": "#1f2a2c", "line-width": 3 } });
   // Objets d'anomalie de la maille choisie : halo blanc puis couleur du type.
-  carte.addLayer({ id: "objets-fond", type: "fill", source: "objets", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": ["get", "couleur"], "fill-opacity": ["case", ["get", "choisi"], 0.55, 0.35] } });
-  carte.addLayer({ id: "objets-halo", type: "line", source: "objets", paint: { "line-color": "#ffffff", "line-width": ["case", ["get", "choisi"], 4, 3], "line-opacity": 0.9 } });
-  carte.addLayer({ id: "objets-trait", type: "line", source: "objets", paint: { "line-color": ["get", "couleur"], "line-width": ["case", ["get", "choisi"], 2, 1.4] } });
+  // Chaque objet est entouré (contour à un pixel d'origine de distance, calculé
+  // par le serveur) : un trait épais sur un halo blanc, et un voile très léger
+  // pour pouvoir cliquer dedans sans masquer les pixels.
+  // Objets d'anomalie : leurs pixels coloriés de la couleur du type, avec un
+  // fin liseré blanc ; les discontinuités rectilignes sont des lignes.
+  const ligneObjet = ["in", ["geometry-type"], ["literal", ["LineString", "MultiLineString"]]];
+  carte.addLayer({ id: "objets-fond", type: "fill", source: "objets", filter: ["in", ["geometry-type"], ["literal", ["Polygon", "MultiPolygon"]]], paint: { "fill-color": ["get", "couleur"], "fill-opacity": ["case", ["get", "choisi"], 0.95, 0.85] } });
+  carte.addLayer({ id: "objets-halo", type: "line", source: "objets", paint: { "line-color": "#ffffff", "line-width": ["case", ligneObjet, ["case", ["get", "choisi"], 6, 4.5], ["case", ["get", "choisi"], 2.5, 1.5]], "line-opacity": 0.95 } });
+  carte.addLayer({ id: "objets-trait", type: "line", source: "objets", paint: { "line-color": ["get", "couleur"], "line-width": ["case", ligneObjet, ["case", ["get", "choisi"], 3, 2.2], ["case", ["get", "choisi"], 1.2, 0.6]] } });
   carte.addLayer({ id: "selection-fond", type: "fill", source: "selection", paint: { "fill-color": "#1f2a2c", "fill-opacity": 0.05 } });
   carte.addLayer({ id: "selection-trait", type: "line", source: "selection", paint: { "line-color": "#1f2a2c", "line-width": 1.6, "line-dasharray": [3, 2] } });
   carte.addLayer({ id: "trace-trait", type: "line", source: "trace", paint: { "line-color": "#206068", "line-width": 2 } });
@@ -328,15 +339,16 @@ function appliquerFondPhoto() {
       ? `Aucune photo de l'IGN ne date de la période de la carte (${etat.periode || "?"}) : la plus récente est affichée, les années plus anciennes sont dans la liste.`
       : "L'IGN ne publie pas de photo plus ancienne pour cette zone : la photo affichée est la plus récente.")
     : couche.annee === fondPhoto.annee
-      ? `${fondPhoto.annee} est l'année la plus proche de la carte (${etat.periode || "?"}).`
-      : `Attention : la carte date de ${etat.periode || "?"}, la photo la plus proche est de ${fondPhoto.annee}.`;
+      ? `${fondPhoto.annee} : photo choisie trois semestres avant la date de la carte (${etat.periode || "?"}).`
+      : `Attention : la photo conseillée pour cette carte (${etat.periode || "?"}) est celle de ${fondPhoto.annee}.`;
+  $("#photo-note").title = "Pourquoi trois semestres avant ? D'après l'Arcep, une carte datée de la fin d'un trimestre est simulée à partir de données recueillies environ deux semestres plus tôt. On montre donc le terrain tel qu'il était à ce moment-là (date de la carte moins 18 mois), pas à la date affichée.";
 }
 async function majFondPhoto(aid) {
   try { fondPhoto = await api(`/api/analyse/${aid}/fond`); } catch (e) { fondPhoto = null; }
   const vus = new Set();
   const options = [];
   if (fondPhoto && fondPhoto.annee && fondPhoto.id) {
-    options.push(`<option value="${echapper(fondPhoto.id)}">${fondPhoto.annee} · la plus proche de la carte</option>`);
+    options.push(`<option value="${echapper(fondPhoto.id)}">${fondPhoto.annee} · date de la carte moins 3 semestres</option>`);
     vus.add(fondPhoto.id);
   }
   options.push(`<option value="recent">La plus récente de l'IGN</option>`);
@@ -357,6 +369,13 @@ function textePixel(j) {
   const grille = `<dt>Grille de calcul</dt><dd>${nf(j.resolution_native)} m</dd>`;
   if (!p) return grille;
   if (!p.escalier) return `<dt>Pixel d'origine</dt><dd>aucun (contours vectoriels)</dd>${grille}`;
+  const g = p.grille;
+  if (g && g.systeme === "geo") {
+    // Métropole : une grille en degrés (environ 2 secondes d'arc), droite
+    // sur la carte web, mais tournée par rapport au Lambert-93.
+    const h = Math.round(g.pas_y / 3600 * 110574);
+    return `<dt title="Le raster de l'opérateur est une grille en longitude et latitude : ses pixels sont des rectangles plus hauts que larges, tous identiques. La carte les dessine tels quels.">Pixel d'origine</dt><dd>${nf(g.pas_x, 2)}″ × ${nf(g.pas_y, 2)}″ de longitude et latitude, soit environ ${nf(g.cote_m || p.pas_x)} × ${nf(h)} m</dd>${grille}`;
+  }
   const tourne = p.angle ? `, tourné de ${nf(p.angle, 1)}°` : "";
   const cote = Math.abs(p.pas_x - p.pas_y) < 1 ? `${nf(p.pas_x)} m` : `${nf(p.pas_x)} × ${nf(p.pas_y)} m`;
   return `<dt title="Taille du pixel du raster que l'opérateur a converti en polygones, retrouvée à partir des marches des contours">Pixel d'origine</dt><dd>${cote}${tourne}</dd>${grille}`;
@@ -599,7 +618,11 @@ async function api(url, options) {
   if (!r.ok) {
     const t = await r.text();
     const m = t.match(/<p>(.*?)<\/p>/);
-    throw new Error(m ? m[1] : `Erreur ${r.status}`);
+    // Le message du serveur arrive échappé en HTML (&#39; pour l'apostrophe).
+    const txt = m ? new DOMParser().parseFromString(m[1], "text/html").documentElement.textContent : `Erreur ${r.status}`;
+    const err = new Error(txt);
+    err.status = r.status;
+    throw err;
   }
   return r.json();
 }
@@ -664,7 +687,7 @@ function alerte(msg) {
 /* Réservé à l'équipe connectée : voir ce qui tourne sur le serveur, arrêter
    un calcul trop long lancé par n'importe qui, et en dernier recours forcer
    le redémarrage de l'application. */
-if ($("#bloc-serveur")) {
+if ($("#bloc-serveur") && !$("#bloc-serveur").dataset.invite) {
   const srv = $("#srv-contenu");
   const ligneSrv = (titre, detail, attr) => `<div class="srv-ligne"><div><b>${echapper(titre)}</b><div class="discret">${detail}</div></div>`
     + `<button class="btn petit" ${attr}>Arrêter</button></div>`;
@@ -679,6 +702,8 @@ if ($("#bloc-serveur")) {
     }
     const mem = d.memoire_o ? `<div class="discret">Mémoire utilisée par l'application : ${nf(d.memoire_o / 1e9, 1)} Go</div>` : "";
     srv.innerHTML = (lignes.length ? lignes.join("") : `<div class="discret">Aucun calcul en cours.</div>`) + mem;
+    $("#srv-resume").textContent = lignes.length ? `${lignes.length} en cours` : "aucun en cours";
+    $("#srv-resume").classList.toggle("alerte-txt", lignes.length > 0);
     $("#srv-tout-arreter").disabled = !d.taches.length;
     $("#srv-redemarrer").hidden = !d.redemarrable;
   };
@@ -822,6 +847,7 @@ async function ouvrir(id, apres, variante) {
     });
     etat.jeu = j;
     reinitialiserAnalyse();
+    antEffacer();
     definirSelection(null);
     etat.analyseLancee = null;
     etat.toutLeFichier = false;
@@ -837,10 +863,12 @@ async function ouvrir(id, apres, variante) {
       <dt>Date de la carte</dt><dd>${freres.length > 1
         ? `<span class="choix-trimestre"><select id="sel-trimestre" aria-label="Changer de trimestre">${freres.map((f) => `<option value="${f.id}" ${f.nom === j.nom ? "selected" : ""}>${echapper(periode(null, f.nom))}${f.prepare ? "" : " (à analyser)"}</option>`).join("")}</select></span>`
         : `${echapper(per || "?")}`}</dd>
+    </dl>
+    <details class="plus-infos"><summary>Fichier, système et grille</summary><dl class="infos">
       <dt>Fichier</dt><dd>${echapper(j.nom)}</dd>
       <dt>Système</dt><dd>${echapper(j.crs)}</dd>
       ${textePixel(j)}
-    </dl>${j.national ? `<p class="national-info">${j.message ? echapper(j.message) : `Carte nationale : analysée une fois pour toutes, tuile par tuile, sur une grille de ${nf(j.resolution_native)} m. En vue d'ensemble, seules les mailles suspectes sont dessinées ; toutes les mailles apparaissent en zoomant.`}</p>` : ""}`;
+    </dl></details>${j.national ? `<p class="national-info">${j.message ? echapper(j.message) : `Carte nationale : analysée une fois pour toutes, tuile par tuile, sur une grille de ${nf(j.resolution_native)} m. En vue d'ensemble, seules les mailles suspectes sont dessinées ; toutes les mailles apparaissent en zoomant.`}</p>` : ""}`;
     if ($("#sel-trimestre")) $("#sel-trimestre").addEventListener("change", (e) => ouvrir(e.target.value));
     $("#bd-carte").textContent = per || "?";
     $("#bandeau-dates").hidden = false;
@@ -945,6 +973,299 @@ function renduReglages() {
   });
 }
 
+/* --------------------------------------------------- préréglages -- */
+/* Jeux de réglages nommés, rangés sur le serveur. Tout le monde peut en
+   appliquer un ; l'équipe connectée peut en créer, les ajuster (y compris
+   les trois proposés), les renommer et les supprimer.
+   Rien ne s'enregistre sans passer par un récapitulatif « avant → après »
+   et un bouton de confirmation ; chaque enregistrement garde la version
+   précédente, et le serveur refuse d'écraser une version qu'un autre membre
+   de l'équipe aurait changée entre-temps. */
+const presets = { liste: [], admin: false, raison: "", edition: null, base: null, corbeille: [] };
+
+function recevoirPresets(r) {
+  Object.assign(presets, { liste: r.presets || [], admin: !!r.admin, raison: r.raison || "", acces_actif: !!r.acces_actif,
+    pertinence: r.pertinence || {}, corbeille: r.corbeille || [] });
+  if (presets.base && !presets.liste.some((p) => p.id === presets.base)) presets.base = null;
+}
+async function chargerPresets() {
+  try { recevoirPresets(await api("/api/presets")); } catch (e) { presets.liste = []; }
+  renduPresets();
+  if (etat.analyse) renduListe();
+}
+
+const memesSeuils = (a, b) => {
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Number(a[k]) === Number(b[k]));
+};
+// Seuils d'un préréglage sans ceux qui valent déjà la valeur par défaut.
+const seuilsUtiles = (s) => Object.fromEntries(Object.entries(s || {}).filter(([k, v]) => etat.defauts && k in etat.defauts && Number(v) !== Number(etat.defauts[k])));
+const poidsUtiles = (p) => Object.fromEntries(Object.entries(p || {}).filter(([, v]) => Number(v) !== 1));
+const scoreDe = (p) => (p.score == null ? 0.9 : Number(p.score));
+const memesReglages = (p) => memesSeuils(seuilsUtiles(p.seuils), etat.seuils) && memesSeuils(poidsUtiles(p.poids), poidsUtiles(etat.poids))
+  && Math.abs(scoreDe(p) - etat.seuil) < 1e-9;
+
+function presetCourant() {
+  // Le préréglage choisi en dernier d'abord (deux préréglages peuvent avoir
+  // les mêmes valeurs), sinon le premier qui correspond.
+  const b = presets.liste.find((p) => p.id === presets.base);
+  return (b && memesReglages(b) ? b : presets.liste.find(memesReglages)) || null;
+}
+const reglagesDOrigine = () => !Object.keys(etat.seuils).length && !Object.keys(poidsUtiles(etat.poids)).length && etat.seuil === 0.9;
+
+// Liste lisible de ce qui change entre deux jeux de réglages.
+function differences(avant, apres) {
+  const lignes = [];
+  const fmtS = (cle, v) => { const r = REGLAGES.find((x) => x.cle === cle); return r ? formatReglage(r, v) : nf(v, 2); };
+  const sA = { ...etat.defauts, ...seuilsUtiles(avant.seuils) }, sB = { ...etat.defauts, ...seuilsUtiles(apres.seuils) };
+  for (const r of REGLAGES) {
+    if (Number(sA[r.cle]) !== Number(sB[r.cle])) lignes.push([`${r.type} : ${r.libelle.charAt(0).toLowerCase()}${r.libelle.slice(1)}`, fmtS(r.cle, sA[r.cle]), fmtS(r.cle, sB[r.cle])]);
+  }
+  const fx = (v) => (Number(v) === 0 ? "ignoré" : `× ${nf(v, 2)}`);
+  for (const [k, l] of CRITERES_SCORE) {
+    const a = (avant.poids || {})[k] ?? 1, b = (apres.poids || {})[k] ?? 1;
+    if (Number(a) !== Number(b)) lignes.push([`Poids : ${l}`, fx(a), fx(b)]);
+  }
+  if (Math.abs(scoreDe(avant) - scoreDe(apres)) > 1e-9) lignes.push(["Score de signalement", nf(scoreDe(avant), 2), nf(scoreDe(apres), 2)]);
+  return lignes;
+}
+const htmlDifferences = (l) => (l.length ? l.map(([q, a, b]) => `<li><span>${echapper(q)}</span> <s>${echapper(a)}</s> → <b>${echapper(b)}</b></li>`).join("")
+  : `<li class="discret">Aucune valeur ne change.</li>`);
+const reglagesActuels = () => ({ seuils: { ...etat.seuils }, poids: poidsUtiles(etat.poids), score: etat.seuil });
+
+// Petit indicateur de pertinence d'un type d'anomalie (notre avis, de 1 à 3).
+function pastillePertinence(type) {
+  const p = (presets.pertinence || {})[type];
+  if (!p) return "";
+  return `<span class="pertinence p${p.niveau}" title="Pertinence (notre avis) : ${p.niveau} sur 3. ${echapper(p.texte)}">${"●".repeat(p.niveau)}${"○".repeat(3 - p.niveau)}</span>`;
+}
+
+const datePreset = (d) => (!d || d === "origine" ? "version d'origine" : String(d).replace(/^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d).*/, "$3/$2/$1 à $4 h $5"));
+
+function renduPresets() {
+  if (!etat.defauts) return;
+  const sel = $("#preset");
+  const c = presetCourant();
+  if (c) presets.base = c.id;
+  const base = presets.liste.find((p) => p.id === presets.base) || null;
+  const perso = !reglagesDOrigine() && !c;
+  const integres = presets.liste.filter((p) => p.integre), equipe = presets.liste.filter((p) => !p.integre);
+  const opt = (p) => `<option value="${echapper(p.id)}">${echapper(p.nom)}${p.modifie ? " (ajusté)" : ""}</option>`;
+  sel.innerHTML = `<option value="">Par défaut</option>`
+    + (integres.length ? `<optgroup label="Proposés">${integres.map(opt).join("")}</optgroup>` : "")
+    + (equipe.length ? `<optgroup label="De l'équipe">${equipe.map(opt).join("")}</optgroup>` : "")
+    + (perso ? `<option value="perso">${base ? `« ${echapper(base.nom)} » modifié (non enregistré)` : "Réglages personnalisés"}</option>` : "");
+  sel.value = c ? c.id : perso ? "perso" : "";
+  $("#preset-admin").hidden = !presets.admin;
+  $("#preset-modifier").disabled = !c || !!c.integre;
+  $("#preset-supprimer").disabled = !c || !!c.integre;
+  $("#preset-supprimer").title = c && c.integre ? "Les préréglages proposés ne se suppriment pas (on peut toujours revenir à leur version d'origine)." : "Mettre ce préréglage à la corbeille (récupérable)";
+  let info = c ? `<b>${echapper(c.nom)}.</b> ${echapper(c.description || "")}`
+    : perso ? "" : "Réglages d'origine : tous les critères comptent autant, signalement à partir d'un score de 0,90.";
+  if (c && c.modifie) info += ` <span class="discret">Ajusté par l'équipe le ${echapper(datePreset(c.maj))}${c.auteur ? ` (${echapper(c.auteur)})` : ""}.</span>`;
+  if (!presets.admin && presets.acces_actif) info += ` <a href="/connexion?suite=/outil">Se connecter</a> pour créer ou ajuster un préréglage.`;
+  $("#preset-info").innerHTML = info;
+  $("#preset-info").hidden = !info;
+
+  // Changements non enregistrés par rapport au préréglage de départ.
+  const formOuvert = !$("#preset-form").hidden;
+  const modifs = perso && !formOuvert;
+  $("#preset-modifs").hidden = !modifs;
+  if (modifs) {
+    const d = differences(base || { seuils: {}, poids: {}, score: 0.9 }, reglagesActuels());
+    $("#preset-modifs-titre").innerHTML = base ? `Modifié depuis <b>« ${echapper(base.nom)} »</b>, pas encore enregistré :` : "Modifié depuis les réglages d'origine, pas encore enregistré :";
+    $("#preset-diff").innerHTML = htmlDifferences(d);
+    $("#preset-maj").hidden = !presets.admin || !base;
+    $("#preset-maj").textContent = base ? `Enregistrer dans « ${base.nom} »…` : "";
+    $("#preset-copie").hidden = !presets.admin;
+    $("#preset-revenir").textContent = base ? `Revenir à « ${base.nom} »` : "Revenir aux réglages d'origine";
+  }
+  // Versions précédentes (et original des préréglages proposés).
+  const vs = base && presets.admin ? (base.versions || []).map((v) => ({ ...v, origine: v.maj === "origine" })) : [];
+  const h = base && base.original && base.modifie && !vs.some((v) => v.origine) ? [{ ...base.original, maj: "origine", auteur: "", origine: true }, ...vs] : vs;
+  $("#preset-histo").hidden = !h.length;
+  if (h.length) {
+    $("#preset-histo-titre").textContent = `Versions précédentes de « ${base.nom} » (${h.length})`;
+    $("#preset-versions").innerHTML = h.map((v, i) => `<li><span>${v.origine ? "<b>Original</b> (livré avec l'outil)" : `${echapper(datePreset(v.maj))}${v.auteur ? `, ${echapper(v.auteur)}` : ""}`}</span>
+      <span class="discret">${differences(v, base).length} différence(s) avec la version actuelle</span>
+      <button class="btn petit" type="button" data-version="${i}">Charger</button></li>`).join("");
+    $$("#preset-versions [data-version]").forEach((b) => b.addEventListener("click", () => {
+      const v = h[Number(b.dataset.version)];
+      appliquerValeurs(v);
+      presets.base = base.id;
+      renduPresets();
+      $("#preset-modifs").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }));
+  }
+  $("#preset-corbeille").hidden = !presets.admin || !presets.corbeille.length;
+  $("#preset-corbeille-titre").textContent = `Préréglages supprimés (${presets.corbeille.length})`;
+  $("#preset-supprimes").innerHTML = presets.corbeille.map((p) => `<li><span>${echapper(p.nom)}</span> <span class="discret">supprimé le ${echapper(datePreset(p.supprime))}</span>
+    <button class="btn petit" type="button" data-recuperer="${echapper(p.id)}">Récupérer</button></li>`).join("");
+  $$("#preset-supprimes [data-recuperer]").forEach((b) => b.addEventListener("click", async () => {
+    try { recevoirPresets(await post(`/api/presets/${encodeURIComponent(b.dataset.recuperer)}/recuperer`, {})); renduPresets(); } catch (err) { alerte(err.message); }
+  }));
+}
+
+// Met des valeurs dans les curseurs (sans rien enregistrer).
+function appliquerValeurs(p) {
+  const avant = signature(parametres());
+  etat.seuils = p ? seuilsUtiles(p.seuils) : {};
+  etat.poids = p ? { ...poidsUtiles(p.poids) } : {};
+  const score = p ? scoreDe(p) : 0.9;
+  etat.seuil = score;
+  $("#seuil").value = score;
+  $("#seuil-val").textContent = nf(score, 2);
+  appliquerSeuil();
+  renduReglages();
+  if (typeof renduScore === "function") renduScore();
+  majReglages();
+  if (etat.analyse) { renduListe(); renduResume(); }
+  // Mêmes seuils que l'analyse affichée : seul le score change, on le refait
+  // tout de suite (quelques secondes) plutôt que de relancer l'analyse.
+  if (etat.analyse && !etat.calculEnCours && signature(parametres()) === etat.analyseLancee && avant === etat.analyseLancee) rescorer();
+}
+
+function appliquerPreset(id) {
+  if (id === "perso") return;
+  const p = presets.liste.find((x) => x.id === id) || null;
+  presets.base = p ? p.id : null;
+  fermerFormPreset();
+  appliquerValeurs(p);
+}
+
+function fermerFormPreset() {
+  $("#preset-form").hidden = true;
+  presets.edition = null;
+}
+
+/* Le formulaire sert de récapitulatif : il montre exactement ce qui va être
+   enregistré (avant → après) et n'enregistre qu'avec « Confirmer ».
+   mode : "nouveau" | "maj" (nouvelles valeurs dans le préréglage de départ)
+          | "renommer" (nom et texte seulement). */
+function ouvrirFormPreset(mode) {
+  const c = presetCourant();
+  const base = presets.liste.find((p) => p.id === presets.base) || null;
+  const cible = mode === "maj" ? base : mode === "renommer" ? c : null;
+  if (mode !== "nouveau" && !cible) return;
+  presets.edition = { mode, id: cible ? cible.id : null, version: cible ? cible.maj || null : null, nom: cible ? cible.nom : "" };
+  $("#preset-form-titre").innerHTML = mode === "maj" ? `Nouvelle version de <b>« ${echapper(cible.nom)} »</b>`
+    : mode === "renommer" ? `Renommer <b>« ${echapper(cible.nom)} »</b>` : base ? `Nouveau préréglage, à partir de « ${echapper(base.nom)} »` : "Nouveau préréglage";
+  const d = mode === "maj" ? differences(cible, reglagesActuels()) : [];
+  $("#preset-form-diff").innerHTML = mode === "maj" ? htmlDifferences(d) : "";
+  $("#preset-form-diff").hidden = mode !== "maj";
+  $("#preset-nom").value = mode === "nouveau" ? "" : cible.nom;
+  $("#preset-nom").disabled = mode === "maj" || (cible && cible.integre);
+  $("#preset-desc").value = (cible || base || {}).description || "";
+  try { $("#preset-auteur").value = localStorage.getItem("carto-auteur") || ""; } catch (e) { /* stockage indisponible */ }
+  $("#preset-form-aide").textContent = mode === "maj"
+    ? (cible.integre ? "Cette version remplacera celle que tout le monde voit. L'original livré avec l'outil reste disponible dans « Versions précédentes »."
+      : "Cette version remplacera celle que tout le monde voit. La version actuelle reste disponible dans « Versions précédentes ».")
+      + " Pensez à mettre à jour le texte s'il décrit des valeurs."
+    : mode === "renommer" ? "Seuls le nom et le texte changent ; les valeurs restent celles enregistrées."
+    : "Sont enregistrés : les seuils (curseurs ci-dessous), les poids des critères (onglet Score) et le score de signalement actuels.";
+  $("#preset-enregistrer").textContent = mode === "maj" ? "Confirmer la nouvelle version" : mode === "renommer" ? "Confirmer" : "Créer le préréglage";
+  $("#preset-enregistrer").disabled = mode === "maj" && !d.length && ($("#preset-desc").value === (cible.description || ""));
+  $("#preset-form").hidden = false;
+  $("#preset-modifs").hidden = true;
+  $("#preset-ok").hidden = true;
+  if (mode !== "renommer") { $("#plus-reglages").open = true; $("#regler").checked = true; $("#reglages").hidden = false; }
+  (mode === "nouveau" ? $("#preset-nom") : $("#preset-desc")).focus();
+}
+
+function confirmerPreset(msg) {
+  const el = $("#preset-ok");
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(confirmerPreset.t);
+  confirmerPreset.t = setTimeout(() => { el.hidden = true; }, 9000);
+}
+
+$("#preset").addEventListener("change", (e) => {
+  // Changer de préréglage avec des changements non enregistrés : on prévient.
+  const base = presets.liste.find((p) => p.id === presets.base);
+  if (presets.admin && !$("#preset-modifs").hidden && base && differences(base, reglagesActuels()).length
+    && !window.confirm(`Vos changements de « ${base.nom} » ne sont pas enregistrés et seront perdus. Continuer ?`)) {
+    renduPresets();
+    return;
+  }
+  appliquerPreset(e.target.value);
+});
+$("#preset-nouveau").addEventListener("click", () => ouvrirFormPreset("nouveau"));
+$("#preset-modifier").addEventListener("click", () => ouvrirFormPreset("renommer"));
+$("#preset-maj").addEventListener("click", () => ouvrirFormPreset("maj"));
+$("#preset-copie").addEventListener("click", () => ouvrirFormPreset("nouveau"));
+$("#preset-revenir").addEventListener("click", () => {
+  const base = presets.liste.find((p) => p.id === presets.base) || null;
+  appliquerValeurs(base);
+});
+$("#preset-annuler").addEventListener("click", () => { fermerFormPreset(); renduPresets(); });
+$("#preset-desc").addEventListener("input", () => {
+  const e = presets.edition;
+  if (e && e.mode === "maj") {
+    const cible = presets.liste.find((p) => p.id === e.id);
+    $("#preset-enregistrer").disabled = !differences(cible, reglagesActuels()).length && $("#preset-desc").value === (cible.description || "");
+  }
+});
+$("#preset-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const ed = presets.edition || { mode: "nouveau" };
+  const auteur = $("#preset-auteur").value.trim();
+  try { localStorage.setItem("carto-auteur", auteur); } catch (err) { /* stockage indisponible */ }
+  const cible = ed.id ? presets.liste.find((p) => p.id === ed.id) : null;
+  const valeurs = ed.mode === "renommer" && cible ? { seuils: cible.seuils, poids: cible.poids, score: cible.score } : reglagesActuels();
+  const corps = { nom: ed.mode === "nouveau" ? $("#preset-nom").value : ed.mode === "renommer" ? $("#preset-nom").value : ed.nom,
+    description: $("#preset-desc").value, auteur, version: ed.version, ...valeurs };
+  const b = $("#preset-enregistrer");
+  b.disabled = true;
+  try {
+    const r = await post(ed.mode === "nouveau" ? "/api/presets" : `/api/presets/${encodeURIComponent(ed.id)}`, corps);
+    recevoirPresets(r);
+    if (ed.mode === "nouveau") {
+      const cree = presets.liste.find((p) => !p.integre && p.nom.toLowerCase() === corps.nom.trim().replace(/\s+/g, " ").toLowerCase());
+      if (cree) presets.base = cree.id;
+    }
+    fermerFormPreset();
+    renduPresets();
+    confirmerPreset(ed.mode === "maj" ? `Enregistré : nouvelle version de « ${ed.nom} », visible par tous. L'ancienne est gardée dans « Versions précédentes ».`
+      : ed.mode === "renommer" ? "Enregistré." : `Préréglage « ${corps.nom.trim()} » créé, visible par tous.`);
+  } catch (err) {
+    if (err.status === 409) {
+      // Quelqu'un a enregistré entre-temps : on recharge la liste sans
+      // toucher aux curseurs, et on rouvre le récapitulatif à jour.
+      await chargerPresets();
+      if (ed.mode !== "nouveau") ouvrirFormPreset(ed.mode);
+    }
+    alerte(err.message);
+  }
+  b.disabled = false;
+});
+$("#preset-supprimer").addEventListener("click", async () => {
+  const b = $("#preset-supprimer"), c = presetCourant();
+  if (!c || c.integre) return;
+  if (!b.classList.contains("confirmer")) {
+    b.classList.add("confirmer");
+    b.textContent = `Supprimer « ${c.nom} » ?`;
+    setTimeout(() => { if (b.isConnected) { b.classList.remove("confirmer"); b.textContent = b.dataset.texte; } }, 5000);
+    return;
+  }
+  b.classList.remove("confirmer");
+  b.textContent = b.dataset.texte;
+  try {
+    recevoirPresets(await post(`/api/presets/${encodeURIComponent(c.id)}/supprimer`, { version: c.maj || null }));
+    presets.base = null;
+    renduPresets();
+    confirmerPreset(`« ${c.nom} » est dans « Préréglages supprimés » : il se récupère en un clic.`);
+  } catch (err) {
+    if (err.status === 409) await chargerPresets();
+    alerte(err.message);
+  }
+});
+// Quitter la page avec un préréglage modifié et non enregistré.
+window.addEventListener("beforeunload", (e) => {
+  const base = presets.liste.find((p) => p.id === presets.base);
+  if (presets.admin && base && !presetCourant() && differences(base, reglagesActuels()).length) { e.preventDefault(); e.returnValue = ""; }
+});
+
 function parametres() {
   return {
     jeu: etat.jeu && etat.jeu.jeu,
@@ -958,7 +1279,10 @@ function parametres() {
 const signature = (p) => JSON.stringify(p);
 const reglagesParDefaut = () => !Object.keys(etat.seuils).length && etat.forme === "hexagone" && Number($("#pas").value) === 500 && $("#exterieur").checked;
 
+let minuterieReglagesNat = null;
 function majReglages() {
+  if (etat.defauts) renduPresets();
+  if (etat.national && etat.jeu) { clearTimeout(minuterieReglagesNat); minuterieReglagesNat = setTimeout(majNational, 600); }
   const p = parametres();
   const change = !etat.analyseLancee || signature(p) !== etat.analyseLancee;
   const btn = $("#btn-analyser");
@@ -969,6 +1293,8 @@ function majReglages() {
   $("#etat-reglages").textContent = !etat.jeu ? "" : reglagesParDefaut() && !etat.selection
     ? (prepare ? "Réglages par défaut : l'analyse déjà préparée s'affiche aussitôt, sans recalcul." : "Réglages par défaut.")
     : `${n ? `${n} seuil${n > 1 ? "s" : ""} modifié${n > 1 ? "s" : ""}. ` : ""}${change ? "Un nouveau calcul est nécessaire." : ""}`;
+  const opts = [n ? `${n} seuil${n > 1 ? "s" : ""} modifié${n > 1 ? "s" : ""}` : "", $("#exterieur").checked ? "" : "mer comprise", $("#controle").checked ? "contrôle activé" : ""].filter(Boolean);
+  $("#plus-reglages-etat").textContent = opts.length ? `(${opts.join(", ")})` : "";
   majEstimation(change);
 }
 
@@ -1082,6 +1408,17 @@ async function majNational() {
   return p;
 }
 
+// Les réglages avec lesquels la France sera calculée : ceux du volet
+// (préréglage ou curseurs, taille des mailles). Les changer suffit pour
+// calculer une autre France : chaque jeu de seuils a ses propres tailles.
+function blocReglagesNational(p) {
+  const c = presetCourant();
+  const n = Object.keys(etat.seuils).length;
+  const nom = c ? `préréglage « ${echapper(c.nom)} »` : n ? `${n} seuil${n > 1 ? "s" : ""} modifié${n > 1 ? "s" : ""} à la main` : "réglages d'origine";
+  return `<div class="nat-reglages"><b>Calcul avec :</b> ${nom}, mailles de ${nf(Number($("#pas").value) || 500)} m.
+    <a href="#" data-nat-regler>Changer</a><small>Choisissez un préréglage ou réglez les seuils et la taille des mailles plus bas dans ce volet : la liste ci-dessous se met à jour, et « Calculer » lance la France avec ces réglages. Les poids et le score de signalement s'appliquent à l'ouverture, sans recalcul.</small></div>`;
+}
+
 function renduNational(p) {
   const aff = etat.resume && etat.resume.national ? (etat.resume.national.variante || "_") : null;
   const prets = p.lignes.filter((l) => l.prete);
@@ -1097,6 +1434,8 @@ function renduNational(p) {
   } else {
     html = `<p class="nat-resume">Aucune taille de mailles encore calculée${texteSeuils(p.seuils)}. Le calcul tourne en arrière-plan sur le serveur ; la France s'ouvre ensuite en quelques secondes. En attendant, une région se calcule tout de suite (outils à gauche de la carte).</p>`;
   }
+  $("#nat-sous-titre").innerHTML = sousTitreNational(p, prets, aff);
+  html = blocReglagesNational(p) + html;
   if (p.calcul) html += blocCalculNational(p.calcul, p, aff);
   html += `<div class="nat-liste">${p.lignes.map((l) => ligneNationale(l, p, aff, maxS)).join("")}</div>`;
   if (!p.peut_lancer && p.raison) html += `<p class="aide garder">${echapper(p.raison)}</p>`;
@@ -1112,8 +1451,22 @@ function renduNational(p) {
     lancerAnalyse();
   }));
   $$("#nat-contenu [data-nat-calculer]").forEach((b) => b.addEventListener("click", () => confirmerCalculNational(b, Number(b.dataset.natCalculer))));
+  $$("#nat-contenu [data-nat-regler]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); $("#presets").scrollIntoView({ behavior: "smooth", block: "center" }); $("#preset").focus(); }));
   const arr = $("#nat-contenu [data-nat-arreter]");
   if (arr) arr.addEventListener("click", () => arreterNational(arr));
+}
+
+// Ligne sous le bouton « Charger la France entière » : ce qui est prêt,
+// ou le calcul en cours, pour savoir avant même de dérouler.
+function sousTitreNational(p, prets, aff) {
+  if (p.calcul && p.calcul.actif) {
+    const f = p.calcul.phase === "tuiles" && p.calcul.total ? ` ${Math.round((100 * p.calcul.fait) / p.calcul.total)} %` : "";
+    return `<span class="nat-pulse"></span>Calcul en cours (mailles de ${nf(p.calcul.pas)} m)${f}`;
+  }
+  const la = aff && p.lignes.find((l) => l.id === aff);
+  if (la) return `Affichée : mailles de ${nf(la.pas)} m · changer de taille`;
+  if (prets.length) return `${prets.map((l) => `${nf(l.pas)} m`).join(", ")} ${prets.length > 1 ? "prêtes" : "prête"} · s'ouvre en quelques secondes`;
+  return "Aucune taille calculée · voir les durées";
 }
 
 function ligneNationale(l, p, aff, maxS) {
@@ -1125,6 +1478,15 @@ function ligneNationale(l, p, aff, maxS) {
     if (l.id === aff) classes.push("affichee");
     texte = `<b>Prête</b> · s'ouvre en ${duree(l.ouverture_s || e.ouverture_s)}<small>calculée ${dateCourte(l.calcule_le)}${l.duree_calcul_s ? ` en ${duree(l.duree_calcul_s)}` : ""}</small>`;
     action = l.id === aff ? `<span class="nat-etiquette">Affichée</span>` : `<button class="btn petit" type="button" data-nat-ouvrir="${echapper(l.id)}">Ouvrir</button>`;
+    if (l.ancienne) {
+      // Calculée avant que les bandes fines se mesurent en pixels de la carte
+      // d'origine : elle n'en contient presque pas. On propose de la refaire.
+      classes.push("ancienne");
+      const occupe = p.calcul && p.calcul.actif;
+      const pourquoi = !p.peut_lancer ? p.raison : occupe ? "Un calcul de la France est déjà en cours : attendez sa fin." : "";
+      texte += `<small class="nat-ancienne">Calculée avant la correction des bandes fines : à recalculer (≈ ${duree(e.secondes)}). En attendant, elle reste ouvrable.</small>`;
+      action += ` <button class="btn petit" type="button" data-nat-calculer="${l.pas}" data-texte="Recalculer" ${pourquoi ? `disabled title="${echapper(pourquoi)}"` : ""}>Recalculer</button>`;
+    }
   } else if (l.en_cours) {
     classes.push("en-cours");
     const c = p.calcul;
@@ -1300,6 +1662,7 @@ function renduScore() {
       $("output", el).textContent = genre === "r" ? r.fmt(v) : genre === "p" ? fx(v) : (v === 0 ? "ignoré" : nf(v, 2));
       el.classList.toggle("modifie", v !== def);
       majScore();
+      if (genre === "p") renduPresets();
     });
   });
   $$("#regles input[data-regle]").forEach((c) => c.addEventListener("change", () => {
@@ -1326,8 +1689,67 @@ function majScore() {
   $("#btn-contexte").hidden = !!ctx || !etat.analyse;
   $("#ctx-etat").innerHTML = ctx
     ? `Contexte chargé : ${[ctx.bati, ctx.relief].filter(Boolean).map(echapper).join(" ; ")}.${ctx.erreurs && ctx.erreurs.length ? ` <span class="alerte-txt">${echapper(ctx.erreurs.join(" ; "))}</span>` : ""}`
-    : "Le bâti (BD TOPO) et le relief (RGE ALTI) de l'IGN permettent de repérer les anomalies qui ont une cause plausible sur le terrain. Ils sont téléchargés une fois par zone, puis gardés sur le serveur.";
+    : "Le bâti (BD TOPO) et le relief (RGE ALTI) de l'IGN s'affichent dans le détail de chaque maille, à titre d'information. Ils sont téléchargés une fois par zone, puis gardés sur le serveur.";
   renduParts();
+  renduSensibilite();
+}
+
+/* Courbe de sensibilité : nombre de mailles signalées selon le score de
+   signalement, en tout et par type (calculée par le serveur à chaque score,
+   voir Analyse.sensibilite). Échelle logarithmique : on lit aussi bien
+   2 000 mailles à 0,50 que 5 à 0,99. */
+function renduSensibilite() {
+  const r = etat.resume, el = $("#sensibilite");
+  if (!el) return;
+  const S = r && r.sensibilite;
+  if (!S) { el.innerHTML = `<p class="vide">${r ? "Relancez l'analyse pour obtenir la courbe." : "Lancez une analyse."}</p>`; return; }
+  const W = 372, H = 190, g = 34, d = 8, h = 10, b = 26;
+  const xs = (s) => g + ((s - 0.5) / 0.49) * (W - g - d);
+  const max = Math.max(1, ...S.total);
+  const ly = (n) => Math.log10(1 + n), ymax = ly(max);
+  const ys = (n) => H - b - (ly(n) / ymax) * (H - b - h);
+  const types = Object.entries(S.par_type).sort((a, c) => c[1][40] - a[1][40] || c[1][0] - a[1][0]);
+  const ligne = (v) => v.map((n, k) => `${k ? "L" : "M"}${xs(S.seuils[k]).toFixed(1)},${ys(n).toFixed(1)}`).join("");
+  const graduY = [0, 1, 10, 100, 1000, 10000, 100000, 1e6].filter((v) => v <= max * 1.01);
+  const ix = Math.round((etat.seuil - 0.5) * 100);
+  el.innerHTML = `<svg class="sensi" viewBox="0 0 ${W} ${H}" role="img" aria-label="Nombre de mailles signalées selon le score">
+      ${graduY.map((v) => `<line x1="${g}" x2="${W - d}" y1="${ys(v)}" y2="${ys(v)}" class="grille"/><text x="${g - 4}" y="${ys(v) + 3}" text-anchor="end">${v >= 1000 ? `${nf(v / 1000)} k` : v}</text>`).join("")}
+      ${[0.5, 0.6, 0.7, 0.8, 0.9, 0.99].map((s) => `<text x="${xs(s)}" y="${H - b + 13}" text-anchor="${s > 0.95 ? "end" : s < 0.55 ? "start" : "middle"}">${nf(s, 2)}</text>`).join("")}
+      <text x="${W - d}" y="${H - 2}" text-anchor="end" class="titre-axe">score de signalement</text>
+      ${types.map(([t, v]) => `<path d="${ligne(v)}" stroke="${COULEUR_COURBE[t] || "#999"}" class="courbe"/>`).join("")}
+      <path d="${ligne(S.total)}" class="courbe total"/>
+      <line class="curseur-seuil" x1="${xs(etat.seuil)}" x2="${xs(etat.seuil)}" y1="${h}" y2="${H - b}"/>
+      <line class="survol" x1="0" x2="0" y1="${h}" y2="${H - b}" visibility="hidden"/>
+      <rect class="zone-clic" x="${g}" y="${h}" width="${W - g - d}" height="${H - b - h}"/>
+    </svg>
+    <p class="sensi-lecture" id="sensi-lecture"></p>
+    <div class="legende-courbes"><span><i class="total"></i>Toutes</span>${types.map(([t]) => `<span><i style="background:${COULEUR_COURBE[t] || "#999"}"></i>${echapper(t)}</span>`).join("")}</div>
+    <table class="tab sensi-tab"><tr><th>Mailles signalées</th>${[0.8, 0.85, 0.9, 0.95].map((s) => `<th class="n">≥ ${nf(s, 2)}</th>`).join("")}</tr>
+      ${[["Toutes", S.total], ...types].map(([t, v]) => `<tr><td>${echapper(t)}</td>${[30, 35, 40, 45].map((k) => `<td class="n">${nf(v[k])}</td>`).join("")}</tr>`).join("")}</table>`;
+  const lecture = (k) => {
+    const s = S.seuils[k];
+    $("#sensi-lecture").innerHTML = `Score ≥ <b>${nf(s, 2)}</b> : <b>${nf(S.total[k])}</b> maille${S.total[k] > 1 ? "s" : ""}`
+      + (types.length ? ` · ${types.filter(([, v]) => v[k]).map(([t, v]) => `${echapper(t)} ${nf(v[k])}`).join(" · ")}` : "");
+  };
+  lecture(Math.max(0, Math.min(S.seuils.length - 1, ix)));
+  const svg = $("svg.sensi", el), zone = $(".zone-clic", el), survol = $(".survol", el);
+  const indice = (ev) => {
+    const pt = svg.getBoundingClientRect();
+    const x = ((ev.clientX - pt.left) / pt.width) * W;
+    return Math.max(0, Math.min(S.seuils.length - 1, Math.round(((x - g) / (W - g - d)) * 49)));
+  };
+  zone.addEventListener("mousemove", (ev) => {
+    const k = indice(ev);
+    survol.setAttribute("x1", xs(S.seuils[k])); survol.setAttribute("x2", xs(S.seuils[k])); survol.setAttribute("visibility", "visible");
+    lecture(k);
+  });
+  zone.addEventListener("mouseleave", () => { survol.setAttribute("visibility", "hidden"); lecture(Math.round((etat.seuil - 0.5) * 100)); });
+  zone.addEventListener("click", (ev) => {
+    const s = S.seuils[indice(ev)];
+    const curseur = $("#seuil");
+    curseur.value = s;
+    curseur.dispatchEvent(new Event("input"));
+  });
 }
 
 function renduParts() {
@@ -1335,18 +1757,18 @@ function renduParts() {
   if (!r || !r.parts) return;
   const P = r.parts;
   const lignes = Object.entries(P.par_type).sort((a, b) => b[1].n - a[1].n)
-    .map(([t, v]) => `<tr><td>${echapper(t)}</td><td class="n">${nf(v.n)}</td><td class="n">${nf(100 * v.part, 2)} %</td><td class="n">${v.explicables ? nf(v.explicables) : ""}</td></tr>`).join("");
+    .map(([t, v]) => `<tr><td>${echapper(t)}</td><td class="n">${nf(v.n)}</td><td class="n">${nf(100 * v.part, 2)} %</td></tr>`).join("");
   $("#parts").innerHTML = `
     <div class="chiffres">
       <div><b>${nf(100 * P.part_signalee, 1)} %</b><span>de la zone signalée</span></div>
-      <div class="rouge"><b>${nf(P.signalees - P.explicables)}</b><span>sans explication</span></div>
-      <div class="vertc"><b>${nf(P.explicables)}</b><span>explicables</span></div>
+      <div class="rouge"><b>${nf(P.signalees)}</b><span>mailles signalées</span></div>
     </div>
-    <table class="tab"><tr><th>Type</th><th class="n">Mailles</th><th class="n">Part de la zone</th><th class="n">Explicables</th></tr>${lignes}</table>
+    <table class="tab"><tr><th>Type</th><th class="n">Mailles</th><th class="n">Part de la zone</th></tr>${lignes}</table>
     <p class="aide">Parts calculées sur les ${nf(P.comparees)} mailles comparées, au seuil de ${nf(etat.seuil, 2)} choisi dans l'onglet Analyse.</p>`;
 }
 
-$("#btn-rescorer").addEventListener("click", async () => {
+$("#btn-rescorer").addEventListener("click", () => rescorer());
+async function rescorer() {
   if (!etat.analyse) return;
   etat.calculEnCours = true;
   majScore();
@@ -1361,7 +1783,7 @@ $("#btn-rescorer").addEventListener("click", async () => {
   } catch (e) { alerte(`Le recalcul a échoué : ${e.message}`); }
   etat.calculEnCours = false;
   majScore();
-});
+}
 $("#btn-poids-defaut").addEventListener("click", () => { etat.poids = {}; etat.poidsModeles = {}; etat.regles = {}; renduScore(); });
 $("#btn-contexte").addEventListener("click", async () => {
   if (!etat.analyse) return;
@@ -1404,6 +1826,8 @@ $("#seuil").addEventListener("input", (e) => {
   etat.seuil = Number(e.target.value);
   $("#seuil-val").textContent = nf(etat.seuil, 2);
   appliquerSeuil();
+  renduPresets();
+  renduSensibilite();
   if (etat.analyse) { renduListe(); renduResume(); }
 });
 
@@ -1419,6 +1843,7 @@ async function lancerAnalyse() {
     const trouver = () => $(`#nat-contenu [data-nat-calculer="${p.pas}"]`);
     if (!trouver()) await majNational();
     const b = trouver();
+    $("#bloc-national").open = true;
     $("#bloc-national").scrollIntoView({ behavior: "smooth", block: "start" });
     if (b && !b.disabled) confirmerCalculNational(b, p.pas);
     return;
@@ -1439,6 +1864,8 @@ async function lancerAnalyse() {
   }
   etat.calculEnCours = false;
   majReglages();
+  // Préréglage avec des poids : le score se refait aussitôt (quelques secondes).
+  if (etat.analyse && Object.keys(poidsUtiles(etat.poids)).length) await rescorer();
 }
 
 async function chargerAnalyse(r) {
@@ -1473,6 +1900,7 @@ async function chargerAnalyse(r) {
   renduListe();
   majReglages();
   majScore();
+  chargerAvis();
   if (etat.national) majNational();
 }
 
@@ -1574,7 +2002,7 @@ function renduListe() {
     $("#liste-anomalies").innerHTML = l.slice(0, MAX_LISTE).map((o) => `
       <li data-o="${o.id}" class="${o.id === etat.objetChoisi ? "choisi" : ""}">
         <span class="hex" style="background:${COULEUR_TYPE[o.type]}"></span>
-        <span class="type">${echapper(o.type)}${o.forme === "trou" || o.forme === "îlot" ? ` <span class="discret">(${o.forme})</span>` : ""}</span>
+        <span class="type">${echapper(o.type)}${o.forme === "trou" || o.forme === "îlot" ? ` <span class="discret">(${o.forme})</span>` : ""} ${pastillePertinence(o.type)}</span>
         <span class="score">${rarete(o)}</span>
         <span class="crit">${echapper(resumeObjet(o))}</span>
       </li>`).join("") + reste(l.length);
@@ -1588,7 +2016,7 @@ function renduListe() {
   $("#liste-anomalies").innerHTML = l.slice(0, MAX_LISTE).map((a) => `
     <li data-i="${a.i}" class="${a.i === etat.choisi ? "choisi" : ""} ${a.x ? "explicable" : ""}">
       <span class="hex" style="background:${a.x ? VERT[1] : couleurJS(a.p0)}"></span>
-      <span class="type">${echapper(a.t)}${a.x ? ` <span class="tag-vert">explicable, ${a.x === "bati" ? "bâti" : "relief"}</span>` : ""}</span>
+      <span class="type">${echapper(a.t)} ${pastillePertinence(a.t)} ${marqueAvis(a.i)}</span>
       <span class="score">${nf(a.p, 2)}</span>
       <span class="crit">${a.top.slice(0, 2).map(([k, pct]) => `${LIBELLES[k]} (top ${nf(Math.max(0.1, 100 * (1 - pct)), 1)} %)`).join(", ")}</span>
     </li>`).join("") + reste(l.length);
@@ -1599,6 +2027,7 @@ function resumeObjet(o) {
   if (o.type === "Discontinuité rectiligne") return `${nf(o.longueur_m)} m en ligne droite, ${o.orientation}`;
   if (o.type === "Zone isolée") return `${nf(o.surface_m2)} m²`;
   if (o.type === "Bande fine") return `${nf(o.longueur_m)} m de long, ${nf(o.largeur_m)} m de large`;
+  if (o.type === "Morcellement") return `${nf(o.confettis)} confettis, ${nf(o.surface_m2)} m² en tout`;
   return `environ ${nf(o.longueur_m || o.pixels * 5)} m de frontière sans palier`;
 }
 
@@ -1707,7 +2136,8 @@ function renduDetail(d) {
       <button class="btn" id="d-centrer">Centrer</button>
       <span class="rang">${k >= 0 ? `${k + 1} / ${l.length}` : ""}</span>
     </div>
-    ${d.type_texte ? `<div class="bloc"><p>${echapper(d.type_texte)}</p></div>` : ""}
+    ${blocAvis(d)}
+    ${d.type_texte ? `<div class="bloc"><p>${echapper(d.type_texte)}</p>${(presets.pertinence || {})[d.type] ? `<p class="aide garder">${pastillePertinence(d.type)} Pertinence (notre avis) : ${echapper(presets.pertinence[d.type].texte)}</p>` : ""}</div>` : ""}
     ${d.explication ? `<div class="bloc expl"><p>${echapper(d.explication)}</p></div>` : ""}
     ${d.contexte ? `<div class="bloc"><h2>Terrain <a class="lien-code" href="/anomalies#explicables" target="_blank">sources</a></h2><dl class="infos">
       <dt>Surface bâtie</dt><dd>${nf(100 * d.contexte.part_bati, 1)} %</dd>
@@ -1741,7 +2171,159 @@ function renduDetail(d) {
   $("#d-centrer").addEventListener("click", () => carte.flyTo({ center: d.centre, zoom: Math.max(carte.getZoom(), 14) }));
   $("#d-surl").addEventListener("change", (e) => { etat.surligner = e.target.checked; renduDetail(d); });
   $$(".objets li").forEach((li) => li.addEventListener("click", () => choisirObjet(Number(li.dataset.o), true)));
+  brancherAvis(d);
 }
+
+/* ------------------------------------------------- avis des experts -- */
+/* « Vraie anomalie », « fausse alerte », « je ne sais pas » sur chaque
+   maille : gardé sur le serveur avec tous les critères de la maille, pour
+   entraîner plus tard un modèle (export : /api/avis.csv). */
+const AVIS = { vraie: ["Vraie anomalie", "✓"], fausse: ["Fausse alerte", "✗"], incertain: ["Je ne sais pas", "?"] };
+
+async function chargerAvis() {
+  if (!etat.analyse) return;
+  try { etat.avis = await api(`/api/analyse/${etat.analyse}/avis`); } catch (e) { etat.avis = {}; }
+  renduListe();
+}
+const marqueAvis = (i) => {
+  const v = (etat.avis || {})[String(i)];
+  return v ? `<span class="marque-avis ${v.verdict}" title="Avis donné : ${AVIS[v.verdict][0]}${v.commentaire ? ` (${echapper(v.commentaire)})` : ""}">${AVIS[v.verdict][1]}</span>` : "";
+};
+
+function blocAvis(d) {
+  if (!d.compare) return "";
+  const v = (etat.avis || {})[String(d.i)];
+  return `<div class="bloc bloc-avis">
+    <h2>Votre avis sur cette anomalie</h2>
+    <div class="avis-boutons">${Object.entries(AVIS).map(([k, [lib, ic]]) => `<button class="btn petit avis-${k}${v && v.verdict === k ? " actif" : ""}" type="button" data-avis="${k}">${ic} ${lib}</button>`).join("")}</div>
+    <input class="avis-comm" id="avis-comm" type="text" maxlength="500" placeholder="Pourquoi ? (facultatif : relief, limite de tuile, antenne…)" value="${v ? echapper(v.commentaire || "") : ""}">
+    <p class="aide garder" id="avis-etat">${v ? `Avis enregistré le ${echapper(v.date || "")}. Cliquez un autre bouton pour le changer.` : "Votre réponse est gardée avec les critères de la maille, pour entraîner plus tard un modèle qui apprend à reconnaître les vraies anomalies."}</p>
+  </div>`;
+}
+
+function brancherAvis(d) {
+  $$(".bloc-avis [data-avis]").forEach((b) => b.addEventListener("click", async () => {
+    const verdict = b.dataset.avis;
+    try {
+      const c = presetCourant();
+      await post(`/api/analyse/${etat.analyse}/avis`, { maille: d.i, verdict, commentaire: $("#avis-comm").value, preset: c ? c.nom : "" });
+      etat.avis = etat.avis || {};
+      etat.avis[String(d.i)] = { verdict, commentaire: $("#avis-comm").value, date: new Date().toLocaleString("fr-FR") };
+      $$(".bloc-avis [data-avis]").forEach((x) => x.classList.toggle("actif", x === b));
+      $("#avis-etat").textContent = `Avis enregistré : ${AVIS[verdict][0]}. Merci !`;
+      renduListe();
+      chargerTousAvis();
+    } catch (e) { alerte(e.message); }
+  }));
+}
+
+/* ------------------------------------------------- onglet « Avis » -- */
+/* Tous les avis en cours, toutes cartes : de quoi suivre la relecture et
+   préparer l'entraînement d'un modèle supervisé (verdict = la cible). */
+const tousAvis = { liste: [], comptes: {}, par_type: {}, par_carte: {}, peut_retirer: false, raison: "" };
+
+async function chargerTousAvis() {
+  try {
+    Object.assign(tousAvis, await api("/api/avis"));
+  } catch (e) {
+    $("#avis-resume").innerHTML = `<p class="discret">Avis indisponibles : ${echapper(e.message)}</p>`;
+    return;
+  }
+  tousAvis.liste = tousAvis.avis || [];
+  renduTousAvis();
+}
+
+function optionsAvis(sel, valeurs, etiquette) {
+  const garde = sel.value;
+  sel.innerHTML = `<option value="">${etiquette}</option>` + valeurs.map(([v, l]) => `<option value="${echapper(v)}">${echapper(l)}</option>`).join("");
+  sel.value = valeurs.some(([v]) => v === garde) ? garde : "";
+}
+
+function renduTousAvis() {
+  const L = tousAvis.liste, c = tousAvis.comptes || {};
+  const n = L.length;
+  $("#compte-avis").textContent = n ? String(n) : "";
+  // Lire les avis est réservé à l'équipe : un visiteur peut en donner, pas
+  // voir ceux des autres.
+  const ferme = !!tousAvis.verrouille;
+  $(".avis-actions").hidden = ferme;
+  $(".filtres-avis").hidden = ferme;
+  if (ferme) {
+    $("#avis-resume").innerHTML = `<p class="discret">${echapper(tousAvis.raison || "Réservé à l'équipe.")}${tousAvis.acces_actif ? ` <a href="/connexion?suite=/outil">Se connecter</a>` : ""}</p>
+      <p class="aide garder">Vous pouvez quand même donner votre avis sur une anomalie, dans son détail : il est enregistré pour l'équipe.</p>`;
+    $("#avis-info").textContent = "";
+    $("#liste-avis").innerHTML = "";
+    return;
+  }
+  const vraies = c.vraie || 0, fausses = c.fausse || 0, incertains = c.incertain || 0;
+  const types = Object.entries(tousAvis.par_type || {}).sort((a, b) => (b[1].vraie + b[1].fausse + b[1].incertain) - (a[1].vraie + a[1].fausse + a[1].incertain));
+  const pct = (v, f) => (v + f ? `${nf((100 * v) / (v + f))} %` : "–");
+  const MIN = 50;
+  const pret = vraies >= MIN && fausses >= MIN;
+  $("#avis-resume").innerHTML = n ? `
+    <div class="avis-totaux">
+      <span class="avis-pastille avis-vraie">✓ ${nf(vraies)} vraie${vraies > 1 ? "s" : ""}</span>
+      <span class="avis-pastille avis-fausse">✗ ${nf(fausses)} fausse${fausses > 1 ? "s" : ""} alerte${fausses > 1 ? "s" : ""}</span>
+      <span class="avis-pastille avis-incertain">? ${nf(incertains)} incertain${incertains > 1 ? "s" : ""}</span>
+    </div>
+    <table class="tab avis-tab"><tr><th>Type</th><th class="n">Vraies</th><th class="n">Fausses</th><th class="n" title="Je ne sais pas">Incertains</th><th class="n" title="Part de vraies anomalies parmi les avis tranchés (vraies + fausses)">Justes</th></tr>
+      ${types.map(([t, v]) => `<tr><td>${echapper(t)}</td><td class="n">${nf(v.vraie)}</td><td class="n">${nf(v.fausse)}</td><td class="n">${nf(v.incertain)}</td><td class="n">${pct(v.vraie, v.fausse)}</td></tr>`).join("")}
+      <tr class="total"><td>Tous</td><td class="n">${nf(vraies)}</td><td class="n">${nf(fausses)}</td><td class="n">${nf(incertains)}</td><td class="n">${pct(vraies, fausses)}</td></tr></table>
+    <p class="aide garder">${pret ? "Assez d'avis pour un premier modèle supervisé ; plus il y a de cartes différentes, mieux il généralisera."
+      : `Pour un premier modèle supervisé, visez au moins ${MIN} vraies anomalies et ${MIN} fausses alertes, sur plusieurs cartes et opérateurs : il en manque ${nf(Math.max(0, MIN - vraies))} et ${nf(Math.max(0, MIN - fausses))}. Les « je ne sais pas » ne servent pas à l'entraînement.`}</p>`
+    : `<p class="discret">Aucun avis pour l'instant. Ouvrez une anomalie (onglet Détail) et cliquez « Vraie anomalie » ou « Fausse alerte ».</p>`;
+  optionsAvis($("#avis-f-verdict"), Object.entries(AVIS).map(([k, [l]]) => [k, l]), "Tous les verdicts");
+  optionsAvis($("#avis-f-type"), types.map(([t]) => [t, t]), "Tous les types");
+  optionsAvis($("#avis-f-carte"), Object.entries(tousAvis.par_carte || {}).map(([f, v]) => [f, v.titre || f]), "Toutes les cartes");
+  const fv = $("#avis-f-verdict").value, ft = $("#avis-f-type").value, fc = $("#avis-f-carte").value;
+  const vus = L.filter((a) => (!fv || a.verdict === fv) && (!ft || (a.type || "Sans type") === ft) && (!fc || a.fichier === fc));
+  $("#avis-info").textContent = n ? `${nf(vus.length)} avis affiché${vus.length > 1 ? "s" : ""} sur ${nf(n)}, du plus récent au plus ancien.` : "";
+  const ici = etat.jeu ? etat.jeu.nom : null;
+  $("#liste-avis").innerHTML = vus.slice(0, 500).map((a, k) => {
+    const [lib, ic] = AVIS[a.verdict] || [a.verdict, ""];
+    const memeCarte = a.fichier === ici;
+    const lien = `/outil?carte=${encodeURIComponent(a.fichier)}&lon=${a.lon}&lat=${a.lat}`;
+    return `<li class="avis-ligne" data-k="${k}">
+      <span class="avis-pastille avis-${echapper(a.verdict)}" title="${echapper(lib)}">${ic}</span>
+      <div class="avis-corps">
+        <div><b>${echapper(a.type || "Sans type")}</b> ${pastillePertinence(a.type)} <span class="discret">· maille ${nf(a.maille)} · score ${a.score == null ? "–" : nf(a.score, 2)}</span></div>
+        <div class="discret avis-carte">${echapper(a.titre || a.fichier)} · mailles de ${nf(a.pas)} m${a.preset ? ` · ${echapper(a.preset)}` : ""}</div>
+        ${a.commentaire ? `<div class="avis-comm-txt">« ${echapper(a.commentaire)} »</div>` : ""}
+        <div class="discret avis-date">${echapper(lib)} · ${echapper(a.date || "")}</div>
+      </div>
+      <div class="avis-btns">
+        ${memeCarte ? `<button class="btn petit" type="button" data-voir="${k}">Voir</button>` : `<a class="btn petit" href="${lien}" target="_blank" rel="noopener" title="Ouvre cette carte à cet endroit dans un nouvel onglet">Ouvrir</a>`}
+        ${tousAvis.peut_retirer ? `<button class="btn petit" type="button" data-retirer="${k}" data-texte="Retirer">Retirer</button>` : ""}
+      </div>
+    </li>`;
+  }).join("") + (vus.length > 500 ? `<li class="reste">Et ${nf(vus.length - 500)} autres : filtrez, ou téléchargez le CSV.</li>` : "");
+  $$("#liste-avis [data-voir]").forEach((b) => b.addEventListener("click", () => {
+    const a = vus[Number(b.dataset.voir)];
+    if (!etat.analyse) { alerte("Lancez d'abord l'analyse de cette carte."); return; }
+    if (etat.resume && Number(etat.resume.pas) !== Number(a.pas)) {
+      alerte(`Cet avis a été donné sur des mailles de ${nf(a.pas)} m ; l'analyse ouverte n'a pas la même taille. On va au même endroit.`);
+    }
+    allerAuPoint(a.lon, a.lat);
+  }));
+  $$("#liste-avis [data-retirer]").forEach((b) => b.addEventListener("click", async () => {
+    if (!b.classList.contains("confirmer")) {
+      b.classList.add("confirmer");
+      b.textContent = "Confirmer ?";
+      setTimeout(() => { if (b.isConnected) { b.classList.remove("confirmer"); b.textContent = b.dataset.texte; } }, 4000);
+      return;
+    }
+    const a = vus[Number(b.dataset.retirer)];
+    b.disabled = true;
+    try {
+      Object.assign(tousAvis, await post("/api/avis/retirer", { fichier: a.fichier, pas: a.pas, lon: a.lon, lat: a.lat }));
+      tousAvis.liste = tousAvis.avis || [];
+      renduTousAvis();
+      if (a.fichier === ici) chargerAvis();
+    } catch (e) { b.disabled = false; alerte(e.message); }
+  }));
+}
+["#avis-f-verdict", "#avis-f-type", "#avis-f-carte"].forEach((s) => $(s).addEventListener("change", renduTousAvis));
+$("#avis-actualiser").addEventListener("click", chargerTousAvis);
 
 /* --------------------------------------------------------------- onglets -- */
 
@@ -1749,6 +2331,7 @@ function montrerOnglet(nom) {
   if (document.body.classList.contains("volet-replie") && nom !== "analyse") replier(false);
   $$(".onglet").forEach((o) => o.classList.toggle("actif", o.dataset.onglet === nom));
   $$(".page-volet").forEach((p) => { p.hidden = p.dataset.page !== nom; });
+  if (nom === "avis") chargerTousAvis();
 }
 $$(".onglet").forEach((o) => o.addEventListener("click", () => montrerOnglet(o.dataset.onglet)));
 
@@ -1799,6 +2382,175 @@ async function allerAuPoint(lon, lat) {
   $("#anom-info").textContent = "Le repère orange marque l'endroit du lien. Lancez l'analyse, ou sélectionnez une région autour, pour y voir les mailles.";
 }
 
+/* --------------------------------------------- antennes des opérateurs -- */
+/* Sites mobiles déclarés à l'Arcep (data.arcep.fr/mobile/sites/), dessinés en
+   triangles violets par-dessus la couverture. On montre d'office ceux de
+   l'opérateur de la carte, en 4G ; les autres opérateurs se cochent. */
+const ant = { donnees: null, techno: "4g", ops: new Set(), imports: [] };
+const VIOLET = "#7b2cbf";
+
+function antTrimestres() {
+  const sel = $("#ant-trim");
+  const garde = sel.value;
+  const d = new Date();
+  let a = d.getFullYear(), t = Math.floor(d.getMonth() / 3) + 1;
+  const l = [];
+  while (a > 2022 || (a === 2022 && t >= 3)) { l.push(`${a}_T${t}`); t -= 1; if (!t) { t = 4; a -= 1; } }
+  const de = etat.jeu && /^(\d{4})-(\d{2})/.exec((etat.jeu.attributs || {}).date || "");
+  const dn = etat.jeu && /(20\d\d)_T([1-4])/.exec(etat.jeu.nom || "");
+  const carteT = de ? `${de[1]}_T${Math.ceil(Number(de[2]) / 3)}` : dn ? `${dn[1]}_T${dn[2]}` : null;
+  sel.innerHTML = `<optgroup label="Sites déclarés à l'Arcep">${l.map((x) => `<option value="${x}">Arcep, ${x.replace("_", " ")}${x === carteT ? " (date de la carte)" : ""}</option>`).join("")}</optgroup>`
+    + (ant.imports.length ? `<optgroup label="Calques importés">${ant.imports.map((i) => `<option value="import:${i.id}">${echapper(i.nom)} (${nf(i.n)})</option>`).join("")}</optgroup>` : "");
+  // Le trimestre de la carte, sinon le dernier publié (un trimestre de retard).
+  sel.value = garde && [...sel.options].some((o) => o.value === garde) ? garde : carteT && l.includes(carteT) ? carteT : l[Math.min(1, l.length - 1)];
+}
+
+async function antChargerImports() {
+  try { ant.imports = (await api("/api/sites/imports")).imports || []; } catch (e) { ant.imports = []; }
+  antRenduImports();
+  antTrimestres();
+}
+
+function antRenduImports() {
+  $("#ant-imports").innerHTML = ant.imports.map((i) => `<div class="ant-import-ligne"><span><b>${echapper(i.nom)}</b> · ${nf(i.n)} antennes</span>
+    <button class="btn petit" type="button" data-ant-suppr="${i.id}" data-texte="Supprimer">Supprimer</button></div>`).join("");
+  $$("[data-ant-suppr]").forEach((b) => b.addEventListener("click", async () => {
+    if (!b.classList.contains("confirmer")) { b.classList.add("confirmer"); b.textContent = "Confirmer ?"; return; }
+    try { ant.imports = (await post(`/api/sites/imports/${b.dataset.antSuppr}/supprimer`, {})).imports || []; antRenduImports(); antTrimestres(); }
+    catch (e) { alerte(e.message); }
+  }));
+}
+
+function antEffacer() {
+  ant.donnees = null;
+  ant.ops = new Set();
+  quandCarte(() => { if (carte.getSource("antennes")) carte.getSource("antennes").setData(VIDE); });
+  $("#ant-reglages").hidden = true;
+  $("#ant-etat").textContent = "";
+  antTrimestres();
+}
+
+function antImage() {
+  if (carte.hasImage("triangle-antenne")) return;
+  const n = 32, c = document.createElement("canvas");
+  c.width = c.height = n;
+  const x = c.getContext("2d");
+  x.beginPath(); x.moveTo(n / 2, 3); x.lineTo(n - 3, n - 4); x.lineTo(3, n - 4); x.closePath();
+  x.fillStyle = VIOLET; x.fill();
+  x.lineWidth = 2.5; x.strokeStyle = "#ffffff"; x.stroke();
+  carte.addImage("triangle-antenne", x.getImageData(0, 0, n, n), { pixelRatio: 2 });
+}
+
+function antCouche() {
+  antImage();
+  if (!carte.getSource("antennes")) {
+    carte.addSource("antennes", { type: "geojson", data: VIDE });
+    carte.addLayer({ id: "antennes", type: "symbol", source: "antennes", layout: {
+      "icon-image": "triangle-antenne", "icon-allow-overlap": true, "icon-ignore-placement": true,
+      "icon-size": ["interpolate", ["linear"], ["zoom"], 6, 0.45, 10, 0.75, 14, 1.1] } });
+    carte.on("click", "antennes", (e) => {
+      const p = e.features[0].properties;
+      const t = [p.g4 && "4G", p.g5 && "5G", p.g35 && "dont 3,5 GHz"].filter(Boolean).join(", ") || "2G/3G seulement";
+      new maplibregl.Popup({ offset: 10 }).setLngLat(e.features[0].geometry.coordinates)
+        .setHTML(`<b>${echapper(p.op)}</b><br>${echapper(t)}`).addTo(carte);
+    });
+    carte.on("mouseenter", "antennes", () => { carte.getCanvas().style.cursor = "pointer"; });
+    carte.on("mouseleave", "antennes", () => { carte.getCanvas().style.cursor = ""; });
+  }
+}
+
+function antFiltre() {
+  const f = ["all", ["in", ["get", "op"], ["literal", [...ant.ops]]]];
+  if (ant.techno === "4g") f.push(["==", ["get", "g4"], true]);
+  if (ant.techno === "5g") f.push(["==", ["get", "g5"], true]);
+  if (ant.techno === "5g_3500") f.push(["==", ["get", "g35"], true]);
+  if (carte.getLayer("antennes")) carte.setFilter("antennes", f);
+}
+
+function antRendu() {
+  const d = ant.donnees;
+  const champ = { "4g": "4g", "5g": "5g", "5g_3500": "5g_3500", tous: "sites" }[ant.techno];
+  const total = d.comptes.filter((c) => ant.ops.has(c.operateur)).reduce((s, c) => s + c[champ], 0);
+  $("#ant-ops").innerHTML = d.comptes.map((c) => `<label class="ant-op${d.de_la_carte.includes(c.operateur) ? " de-la-carte" : ""}">
+      <input type="checkbox" value="${echapper(c.operateur)}" ${ant.ops.has(c.operateur) ? "checked" : ""}>
+      <span>${echapper(c.operateur)}</span><b>${nf(c[champ])}</b></label>`).join("")
+    || `<p class="aide garder">Aucun site dans cette zone pour ce trimestre.</p>`;
+  $$("#ant-ops input").forEach((i) => i.addEventListener("change", () => {
+    if (i.checked) ant.ops.add(i.value); else ant.ops.delete(i.value);
+    antRendu();
+  }));
+  const rempl = ant.remplace && d.trimestre === ant.remplace.reel ? ` La liste ${ant.remplace.demande.replace("_", " ")} n'est pas encore publiée par l'Arcep : c'est la plus récente disponible.` : "";
+  $("#ant-etat").textContent = `${nf(total)} site${total > 1 ? "s" : ""} affiché${total > 1 ? "s" : ""} sur ${nf(d.n)} dans la zone de la carte (${d.trimestre ? d.trimestre.replace("_", " ") : "calque importé"}).${rempl}`;
+  quandCarte(antFiltre);
+}
+
+async function antCharger() {
+  if (!etat.jeu) { $("#ant-etat").textContent = "Ouvrez d'abord une carte."; return; }
+  const b = $("#ant-charger");
+  b.disabled = true;
+  const v = $("#ant-trim").value;
+  const corps = {
+    trimestre: v.startsWith("import:") ? "" : v, source: v.startsWith("import:") ? v : "", zone: /^97/.test((etat.jeu.attributs || {}).dept || "") ? "Outremer" : "Metropole",
+    emprise: etat.jeu.emprise, dept: (etat.jeu.attributs || {}).dept, fichier: etat.jeu.nom, operateur: (etat.jeu.attributs || {}).operateur_commercial,
+  };
+  try {
+    let r = await post("/api/sites", corps);
+    if (r.tache) {
+      $("#ant-etat").textContent = "Téléchargement de la liste des antennes depuis data.arcep.fr…";
+      const fin = await suivre(r.tache, (t) => { $("#ant-etat").textContent = t.message || "Téléchargement…"; });
+      const reel = fin && fin.trimestre;
+      if (reel && reel !== corps.trimestre) {
+        // Trimestre pas encore publié : le serveur a pris le plus récent avant.
+        ant.remplace = { demande: corps.trimestre, reel };
+        corps.trimestre = reel;
+        antTrimestres();
+        $("#ant-trim").value = reel;
+      }
+      r = await post("/api/sites", corps);
+    }
+    ant.donnees = r;
+    ant.ops = new Set(r.de_la_carte.length ? r.de_la_carte : r.comptes.map((c) => c.operateur));
+    const noms = r.operateurs;
+    const geo = { type: "FeatureCollection", features: r.points.map(([lon, lat, op, dr]) => ({
+      type: "Feature", geometry: { type: "Point", coordinates: [lon, lat] },
+      properties: { op: noms[op], g4: (dr & 1) > 0, g5: (dr & 2) > 0, g35: (dr & 4) > 0 } })) };
+    quandCarte(() => { antCouche(); carte.getSource("antennes").setData(geo); });
+    $("#ant-reglages").hidden = false;
+    antRendu();
+  } catch (e) {
+    $("#ant-etat").textContent = e.message;
+  }
+  b.disabled = false;
+}
+
+$("#ant-charger").addEventListener("click", antCharger);
+$("#ant-importer").addEventListener("click", async () => {
+  const f = $("#ant-fichier").files[0];
+  if (!f) { $("#ant-etat").textContent = "Choisissez d'abord un fichier."; return; }
+  const fd = new FormData();
+  fd.append("fichier", f);
+  $("#ant-etat").textContent = `Lecture de ${f.name}…`;
+  try {
+    const rep = await fetch("/api/sites/importer", { method: "POST", body: fd });
+    const t = await rep.text();
+    if (!rep.ok) { const m = t.match(/<p>(.*?)<\/p>/); throw new Error(m ? new DOMParser().parseFromString(m[1], "text/html").documentElement.textContent : `Erreur ${rep.status}`); }
+    const r = JSON.parse(t);
+    ant.imports = r.imports || [];
+    antRenduImports();
+    antTrimestres();
+    $("#ant-trim").value = `import:${r.import.id}`;
+    $("#ant-etat").textContent = `${r.import.nom} : ${nf(r.import.n)} antennes lues.`;
+    if (etat.jeu) antCharger();
+  } catch (e) { $("#ant-etat").textContent = e.message; }
+});
+antChargerImports();
+$$("#ant-techno button").forEach((b) => b.addEventListener("click", () => {
+  $$("#ant-techno button").forEach((x) => x.classList.toggle("actif", x === b));
+  ant.techno = b.dataset.techno;
+  if (ant.donnees) antRendu();
+}));
+antTrimestres();
+
 (async function () {
   const q = new URLSearchParams(location.search);
   majForme();
@@ -1806,6 +2558,8 @@ async function allerAuPoint(lon, lat) {
   try {
     const [d] = await Promise.all([api("/api/defauts"), chargerListe()]);
     etat.defauts = { ...d.seuils, regles: d.regles, modeles: d.modeles };
+    chargerPresets();
+    chargerTousAvis();
     renduReglages();
     renduScore();
   } catch (e) { $("#accueil").hidden = false; return; }
@@ -1828,3 +2582,4 @@ async function allerAuPoint(lon, lat) {
   ouvrir(f.id, point ? async () => { if (prepare) await lancerAnalyse(); allerAuPoint(lon, lat); }
     : maille !== null ? async () => { await lancerAnalyse(); choisir(Number(maille), true); } : null);
 })();
+

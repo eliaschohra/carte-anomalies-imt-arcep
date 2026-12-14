@@ -241,6 +241,14 @@ La couverture est affichée en tuiles calculées à la demande, au format des fo
 
 ::: code rendu.tuile
 
+Les analyses de chaque carte du serveur sont préparées à l'avance, avec les seuils par défaut et avec ceux de chaque préréglage livré. Quand on choisit un préréglage, l'outil sert l'analyse préparée avec ses seuils, puis applique ses poids par un nouveau score, ce qui ne demande pas de recalcul ; tout autre réglage relance le calcul.
+
+::: code precalcul.seuils_prepares
+
+L'accès équipe ne ferme aucune page. L'identifiant et le mot de passe servent seulement aux actions de l'équipe : créer, modifier ou supprimer un préréglage, voir et retirer les avis, lancer un calcul de la France entière et piloter les calculs du serveur. Le serveur ne garde qu'un hachage du mot de passe.
+
+::: code app.installer_acces
+
 Une carte peut être importée directement depuis data.arcep.fr : c'est le serveur qui télécharge le fichier, pour qu'une carte de plusieurs centaines de mégaoctets n'ait jamais à passer par le poste de l'utilisateur.
 
 L'interface est écrite en JavaScript sans framework, avec MapLibre GL pour la carte. Les fonds de carte viennent de la Géoplateforme de l'IGN, qui ne demande pas de clé. Le calcul, lui, est entièrement dans les modules décrits ci-dessus : l'interface ne fait qu'appeler le serveur et afficher ses réponses.

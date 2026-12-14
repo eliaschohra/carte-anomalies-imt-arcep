@@ -64,12 +64,12 @@
 
 \begin{document}
 
-{\sffamily\small\color{encretrois}Projet commande entreprise n\textsuperscript{o}~81, IMT Atlantique, pour l'Arcep\hfill novembre 2026}\par\vspace{8pt}
+{\sffamily\small\color{encretrois}Projet commande entreprise n\textsuperscript{o}~81, IMT Atlantique, pour l'Arcep\hfill décembre 2026}\par\vspace{8pt}
 {\sffamily\Large\bfseries\color{encre}Détection d'anomalies sur les cartes de couverture mobile}\par\vspace{2pt}
-{\sffamily\normalsize\color{encredeux}Guide d'installation de l'outil, version de mi-projet}\par\vspace{4pt}
+{\sffamily\normalsize\color{encredeux}Guide d'installation de l'outil, version finale}\par\vspace{4pt}
 {\sffamily\footnotesize\color{encretrois}Mohamed-Amine Benabdallah, Elias Chohra, Lola Lenée, Maxence Lepetit, Benoît Lot, Quentin Mourier, Alexis Pujol}\par\vspace{10pt}
 
-Ce guide explique comment faire tourner l'outil, soit sur un ordinateur personnel, soit sur un serveur pour qu'il soit accessible à plusieurs personnes par une simple adresse web. Il reprend la partie installation du fichier \fichier{README.md} livré avec le code.
+Ce guide explique comment faire tourner l'outil, soit sur un ordinateur personnel, soit sur un serveur pour qu'il soit accessible à plusieurs personnes par une simple adresse web. Il reprend la partie installation du fichier \fichier{README.md} livré avec le code, sur \url{https://github.com/eliaschohra/carte-anomalies-imt-arcep}.
 
 \section{Avant de commencer}
 
@@ -84,7 +84,7 @@ L'outil est une application web écrite en Python. Le calcul (lecture des cartes
 Pour qui & une personne qui veut tester ou analyser une carte & une équipe, sans rien installer chez chacun \\
 Ce qu'il faut & Python 3.11 ou plus récent & une machine Ubuntu 24.04, son adresse IP, sa clé SSH \\
 Adresse & \fichier{http://127.0.0.1:8050} & \fichier{https://<ip>.sslip.io}, ou un nom de domaine \\
-Durée & quelques minutes au premier lancement & une vingtaine de minutes, plus le calcul en arrière-plan \\
+Durée & quelques minutes au premier lancement & une vingtaine de minutes, plus les calculs en arrière-plan \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -94,6 +94,12 @@ Dans les deux cas, il n'y a ni clé d'API, ni base de données, ni compte à cr�
 \section{Lancer l'outil sur un ordinateur}
 
 Il faut Python 3.11 ou plus récent. Sous macOS, le \fichier{python3} du système est souvent trop ancien : installez une version récente depuis \url{https://www.python.org/downloads/}.
+
+Récupérez le projet avec Git, ou par le bouton « Code », puis « Download ZIP », sur la page du dépôt :
+\begin{commandes}
+git clone https://github.com/eliaschohra/carte-anomalies-imt-arcep.git
+cd carte-anomalies-imt-arcep
+\end{commandes}
 
 Sous Windows, double-cliquez sur \fichier{lancer.bat}. Sous macOS, double-cliquez sur \fichier{lancer.command}, ou, dans un terminal ouvert dans le dossier du projet :
 \begin{commandes}
@@ -113,9 +119,11 @@ Le dossier \fichier{donnees/} est vide au départ, parce que les cartes sont tro
   \item Le rapport PDF des anomalies demande une distribution LaTeX avec \fichier{xelatex}. Sans elle, l'outil peut produire le rapport en LaTeX, à compiler par exemple sur Overleaf.
 \end{itemize}
 
+Sur un ordinateur, aucun mot de passe n'est demandé : toutes les fonctions sont ouvertes.
+
 \section{Installer l'outil sur un serveur}
 
-Il vous faut une machine sous Ubuntu 24.04, avec au moins 4~Go de mémoire, et 12~Go pour analyser en direct une carte régionale entière ; son adresse IP publique, notée \fichier{<IP_DU_SERVEUR>} ; et la clé SSH qui y donne accès, notée \fichier{ma-cle.key}. Nous utilisons une machine virtuelle Oracle Cloud à deux cœurs ARM et 12~Go de mémoire ; la section~\ref{sec:vm} résume sa création.
+Il vous faut une machine sous Ubuntu 24.04, avec au moins 4~Go de mémoire, et 12~Go ou plus pour analyser en direct une carte régionale entière et calculer la France entière ; son adresse IP publique, notée \fichier{<IP_DU_SERVEUR>} ; et la clé SSH qui y donne accès, notée \fichier{ma-cle.key}. La section~\ref{sec:vm} résume ce qu'il faut demander à l'hébergeur.
 
 \begin{figure}[htbp]\centering
 \begin{tikzpicture}[font=\sffamily\footnotesize, >={Stealth[length=5pt]},
@@ -149,46 +157,48 @@ icacls .\ma-cle.key /inheritance:r
 icacls .\ma-cle.key /grant:r "$($env:USERNAME):(R)"
 \end{commandes}
 
-\subsection{Envoyer le projet et lancer l'installation}
+\subsection{Récupérer le projet et lancer l'installation}
 
-Depuis votre ordinateur, dans le dossier qui contient la clé et l'archive du projet, \fichier{carte-anomalies.zip} :
+Depuis votre ordinateur, dans le dossier qui contient la clé :
 \begin{commandes}
-scp -i ma-cle.key carte-anomalies.zip ubuntu@<IP_DU_SERVEUR>:~
 ssh -i ma-cle.key ubuntu@<IP_DU_SERVEUR>
 \end{commandes}
 À la première connexion, répondez \fichier{yes}. Vous êtes alors sur le serveur :
 \begin{commandes}
-sudo apt-get update && sudo apt-get install -y unzip
-unzip -q carte-anomalies.zip
-sudo bash carte-anomalies/deploiement/installer.sh
+sudo apt-get update && sudo apt-get install -y git
+git clone https://github.com/eliaschohra/carte-anomalies-imt-arcep.git
+sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh \
+     --admin admin:adminimt
 \end{commandes}
 
-Le script fait tout, dans l'ordre : il installe Python, le serveur web Caddy et 7-Zip ; copie le projet dans \fichier{/opt/carto/projet} ; crée l'environnement Python ; télécharge les cartes de La Réunion sur data.arcep.fr ; déclare l'outil comme un service qui démarre avec la machine et redémarre après une panne ; ouvre les ports 80 et 443. À la fin, il affiche l'adresse du site.
+Le script fait tout, dans l'ordre : il installe Python, le serveur web Caddy et 7-Zip ; copie le projet dans \fichier{/opt/carto/projet} ; crée l'environnement Python ; règle l'accès équipe (section~\ref{sec:acces}) ; télécharge les cartes de La Réunion sur data.arcep.fr ; déclare l'outil comme un service qui démarre avec la machine et redémarre après une panne ; ouvre les ports 80 et 443 du pare-feu de la machine. À la fin, il affiche l'adresse du site.
 
 Sans nom de domaine, l'adresse est de la forme \fichier{https://<ip-avec-des-tirets>.sslip.io} : ce service fait correspondre ce nom à l'adresse IP, ce qui suffit à Caddy pour obtenir un certificat HTTPS. Avec un nom de domaine qui pointe vers la machine, donnez-le au script :
 \begin{commandes}
-sudo bash carte-anomalies/deploiement/installer.sh outil.exemple.fr
+sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh outil.exemple.fr
 \end{commandes}
 
-Le site est en ligne tout de suite. Le script lance ensuite en arrière-plan le calcul complet des analyses (de 10 à 30 minutes), qui se suit avec \fichier{sudo journalctl -u carto-calcul -f} ; \fichier{Ctrl+C} quitte le suivi sans arrêter le calcul.
+Le site est en ligne tout de suite. Le script lance ensuite en arrière-plan le calcul complet des analyses, qui se suit avec \fichier{sudo journalctl -u carto-calcul -f} ; \fichier{Ctrl+C} quitte le suivi sans arrêter le calcul. Chaque carte y est préparée avec les réglages par défaut et avec chaque préréglage livré : choisir un préréglage ouvre la carte aussitôt.
 
-\section{L'accès au site}
+\section{L'accès équipe et le mot de passe}\label{sec:acces}
 
-Dans cette version, tout le site est en accès libre : l'outil, les pages du projet, le code et les rapports. Une protection par identifiant existe et se réactive en une commande, sur le serveur :
+Tout le site est en accès libre : l'outil, les pages du projet, le code et les rapports. N'importe qui peut ouvrir une carte, l'analyser, l'exporter et donner son avis sur une anomalie. Un identifiant et un mot de passe d'équipe servent seulement à créer, modifier ou supprimer un préréglage, à voir et retirer les avis des experts, à lancer un calcul de la France entière et à piloter les calculs du serveur. On se connecte par le bouton « Accès équipe », en haut à droite du site.
+
+\begin{center}\sffamily L'accès de l'équipe et de l'Arcep : identifiant \fichier{admin}, mot de passe \fichier{adminimt}.\end{center}
+
+Le mot de passe se règle sur le serveur, à l'installation ou à n'importe quel moment :
 \begin{commandes}
-sudo bash carte-anomalies/deploiement/installer.sh \
+sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh \
      --sans-calcul --admin IDENTIFIANT:MOTDEPASSE
 \end{commandes}
-L'outil reste alors ouvert à tous, et le reste du site demande l'identifiant. Le mot de passe n'est écrit nulle part en clair : le serveur n'en garde qu'un hachage, dans \fichier{/opt/carto/admin.env}, lisible par l'administrateur seulement. Pour changer de mot de passe, on relance la même commande ; pour tout rouvrir, on remplace \fichier{--admin ...} par \fichier{--sans-mot-de-passe}.
+Pour en changer, on relance la même commande. Le mot de passe n'est écrit nulle part en clair sur le serveur : il n'en garde qu'un hachage, dans \fichier{/opt/carto/admin.env}, lisible par l'administrateur seulement. Une mise à jour sans \fichier{--admin} garde l'accès déjà réglé ; \fichier{--sans-mot-de-passe} le retire. Le dépôt étant public, nous conseillons de choisir un nouveau mot de passe dès que l'adresse du site circule au-delà de l'équipe et de l'Arcep.
 
 \section{Mettre à jour et surveiller}
 
-Une mise à jour consiste à envoyer la nouvelle version et à relancer le script. Les cartes et les analyses déjà présentes sur le serveur sont gardées :
+Une mise à jour consiste à récupérer la nouvelle version et à relancer le script. Les cartes, les analyses, les préréglages de l'équipe et les avis déjà présents sur le serveur sont gardés :
 \begin{commandes}
-scp -i ma-cle.key carte-anomalies.zip ubuntu@<IP_DU_SERVEUR>:~
-ssh -i ma-cle.key ubuntu@<IP_DU_SERVEUR>
-rm -rf carte-anomalies && unzip -q carte-anomalies.zip
-sudo bash carte-anomalies/deploiement/installer.sh --sans-calcul
+cd carte-anomalies-imt-arcep && git pull
+sudo bash deploiement/installer.sh --sans-calcul
 \end{commandes}
 Retirez \fichier{--sans-calcul} si la mise à jour touche aux critères ou au score. Le site redémarre en une dizaine de secondes.
 
@@ -208,17 +218,25 @@ sudo systemctl start carto-calcul & relancer le calcul complet des analyses \\
 
 \section{Calculer la France entière}
 
-Une carte de la métropole (plus de 300~Mo) ne s'analyse pas d'un bloc : le serveur la calcule une fois, par tuiles de 25~km, puis l'outil l'ouvre en quelques secondes. Le plus simple est de passer par l'outil : à l'ouverture d'une carte nationale, le bloc « France entière » de l'onglet Analyse donne, pour chaque taille de mailles, la durée du calcul et la mémoire nécessaire, et un bouton pour le lancer en arrière-plan. Pour la métropole, des mailles de 1\,000~m sont conseillées ; le calcul dure environ une heure sur une machine à deux cœurs, et il reprend où il s'était arrêté s'il est interrompu. Le fichier \fichier{deploiement/README.md} donne la commande équivalente pour un terminal.
+Une carte de la métropole (plus de 300~Mo) ne s'analyse pas d'un bloc : le serveur la calcule une fois, par tuiles de 25~km, puis l'outil l'ouvre en quelques secondes. Un préréglage qui change les seuils demande son propre calcul ; ses poids et son score s'appliquent ensuite à l'ouverture. Le script \fichier{calculer_france.sh} télécharge les cartes 4G de métropole des quatre opérateurs pour un trimestre et calcule chacune avec les seuils par défaut, « Optimisé » et « Défauts de fabrication », en mailles de 1\,000~m :
+\begin{commandes}
+sudo systemd-run --unit=carto-france --uid=carto \
+     --working-directory=/opt/carto/projet -p MemoryMax=9G -p Nice=10 \
+     /bin/bash /opt/carto/projet/deploiement/calculer_france.sh 2026_T2
+sudo journalctl -u carto-france -f
+\end{commandes}
+Comptez de une à deux heures par carte et par préréglage sur une machine à quatre cœurs. Chaque France apparaît dans l'outil dès qu'elle est finie. Le calcul tourne à part du site, et s'il est interrompu, la même commande le reprend où il s'était arrêté. Le fichier \fichier{deploiement/README.md} donne la commande pour une seule carte, et l'outil permet aussi de lancer un calcul depuis le bloc « France entière » de l'onglet Analyse.
 
 \section{Créer la machine virtuelle}\label{sec:vm}
 
-N'importe quelle machine Ubuntu 24.04 convient. Sur Oracle Cloud, menu Compute, Instances, Create instance :
+N'importe quelle machine Ubuntu 24.04 convient, chez n'importe quel hébergeur. Il faut :
 \begin{itemize}
-  \item image Canonical Ubuntu 24.04, et non la version Minimal ;
-  \item forme Ampere VM.Standard.A1.Flex, avec 2 cœurs et 12~Go de mémoire ;
-  \item un réseau avec un sous-réseau public et une adresse IPv4 publique ;
-  \item pour la clé SSH, « Generate a key pair for me », puis enregistrer la clé privée : c'est le seul accès à la machine.
+  \item l'image Ubuntu 24.04 standard, et non une version « minimal » ;
+  \item 4 cœurs et 16~Go de mémoire pour être à l'aise avec la France entière (2 cœurs et 12~Go suffisent pour La Réunion) ;
+  \item au moins 50~Go de disque, 100~Go avec la France entière pour plusieurs opérateurs et préréglages ;
+  \item une adresse IPv4 publique, de préférence fixe (réservée), pour que l'adresse du site ne change pas ;
+  \item une clé SSH, dont vous gardez la clé privée : c'est le seul accès à la machine.
 \end{itemize}
-Il faut ensuite autoriser le web dans le réseau d'Oracle : page de l'instance, sous-réseau, Security Lists, Default Security List, Add Ingress Rules, avec deux règles TCP depuis \fichier{0.0.0.0/0}, sur les ports 80 et 443. Le pare-feu interne de la machine est ouvert par le script d'installation.
+Il faut ensuite ouvrir les ports 80 et 443 en TCP depuis \fichier{0.0.0.0/0} dans le pare-feu du réseau de l'hébergeur. Par exemple, sur Oracle Cloud : page de l'instance, sous-réseau, Security Lists, Default Security List, Add Ingress Rules. Le pare-feu interne de la machine est ouvert par le script d'installation.
 
 \end{document}

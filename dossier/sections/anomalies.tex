@@ -35,7 +35,7 @@ Dans les exemples de cette page, tirés de la 4G de ZEOP au deuxième trimestre 
 
 \subsection{Discontinuité rectiligne}
 
-\paragraph{Définition.} Une frontière entre deux niveaux, parfaitement droite et alignée sur la grille, sur au moins 1~km.
+\paragraph{Définition.} Une frontière entre deux niveaux, parfaitement droite, sur au moins 500~m (sur une carte à pixels de 10~m).
 
 \paragraph{Ce qu'on observe.} Les contours naturels d'une couverture simulée suivent le relief et la décroissance du signal : en escalier à l'échelle du pixel, ils changent de direction toutes les quelques dizaines de mètres. Certaines cartes contiennent pourtant des frontières parfaitement droites sur des centaines de mètres, avec de la très bonne couverture d'un côté et de la couverture limitée de l'autre. Rien sur le terrain ne trace de telles lignes.
 
@@ -43,20 +43,20 @@ Dans les exemples de cette page, tirés de la 4G de ZEOP au deuxième trimestre 
 
 \photo{landsat7_slcoff.jpg}{https://www.usgs.gov/media/images/sample-slc-slc-gap-mask}{Image Landsat~7 prise après la panne du correcteur de lignes de balayage (à gauche) et masque des lacunes (à droite) : des défauts parfaitement rectilignes dans une image naturelle.}{U.S. Geological Survey, domaine public}
 
-\paragraph{Mesure.} On parcourt chaque ligne et chaque colonne du raster et on relève les suites de frontières consécutives. Une suite de longueur $\lambda \geq L_0$ qui ne longe pas une bande fine est retenue. Pour une maille de pas $p$,
+\paragraph{Mesure.} On parcourt chaque ligne et chaque colonne du raster et on relève les suites de frontières consécutives. Une frontière droite légèrement inclinée devient un escalier régulier : des morceaux de longueurs presque égales, chacun décalé d'une ligne. C'est le cas en métropole, dont la grille d'origine suit les méridiens et les parallèles et apparaît tournée de 1 à 5 degrés sur notre grille en Lambert-93. On recolle ces morceaux quand ils ont la même paire de niveaux, des marches d'une seule ligne dans le même sens et des longueurs égales à deux pixels près. Une frontière (droite ou recollée) de longueur $\lambda \geq L_0$ qui ne longe pas une bande fine est retenue. Pour une maille de pas $p$,
 \begin{equation}
 R_m = \frac{1}{p}\sum_{s \in \mathcal{S}_m} \lambda_s ,
 \end{equation}
 où $\mathcal{S}_m$ est l'ensemble des suites retenues dont le milieu est dans la maille.
 
-\paragraph{Le seuil.} Si les frontières étaient naturelles, la probabilité qu'une suite droite continue d'un pixel de plus serait à peu près constante, et le nombre de suites décroîtrait géométriquement avec la longueur. Sur les \RunsTotal{} frontières droites de La Réunion, cette décroissance s'ajuste très bien entre 50 et 200~m (raison \RaisonGeom{} par pixel) et prédit \RunsAttendu{} suites de plus de 250~m ; on en observe \RunsObs{}, soit \RapportQueue{} fois plus. Les frontières droites longues sont donc bien un phénomène à part. L'Arcep ne s'intéresse qu'aux coupures d'au moins un kilomètre, typiques d'une limite de tuile de calcul : c'est le seuil par défaut, $L_0 = 1$~km. Sur la 4G de ZEOP à La Réunion, la plus longue frontière droite mesure 660~m ; ce type ne ressort donc qu'avec un seuil abaissé, et prend tout son sens sur les cartes de métropole.
+\paragraph{Le seuil.} Si les frontières étaient naturelles, la probabilité qu'une suite droite continue d'un pixel de plus serait à peu près constante, et le nombre de suites décroîtrait géométriquement avec la longueur. Sur les \RunsTotal{} frontières droites de La Réunion, cette décroissance s'ajuste très bien entre 50 et 200~m (raison \RaisonGeom{} par pixel) et prédit \RunsAttendu{} suites de plus de 250~m ; on en observe \RunsObs{}, soit \RapportQueue{} fois plus. Les frontières droites longues sont donc bien un phénomène à part. L'Arcep s'intéresse surtout aux coupures d'au moins un kilomètre, typiques d'une limite de tuile de calcul ; mais sur la 4G de ZEOP à La Réunion, la plus longue frontière droite mesure 660~m, et avec ce seuil le type ne ressortait jamais. Le seuil par défaut est donc $L_0 = 500$~m, le double du point où les frontières observées s'écartent des frontières naturelles ; le kilomètre reste dans le préréglage « Défauts de fabrication ». Sur une carte à gros pixels d'origine (environ 43 sur 62~m en métropole), le bord plat d'une forme naturelle aligne facilement 800~m : comme la largeur des bandes, la longueur se compte alors en pixels d'origine, et 500~m à La Réunion deviennent environ 2~km en métropole.
 
 \begin{figure}[htbp]\centering
 \includegraphics[width=0.8\linewidth]{e1_queue_frontieres}
 \caption{Nombre de frontières droites selon leur longueur, en échelle logarithmique. La droite est la décroissance géométrique ajustée entre 50 et 200~m. Au-delà de 250~m, les frontières observées s'en écartent nettement.}
 \end{figure}
 
-\paragraph{Vérification.} Les coupures droites injectées dans des mailles saines (les deux bords d'une bande de 60~m sur 1,2~km, soit 20~\% de plus que le seuil) sont détectées \InjCoupureDet{} fois sur \InjCoupureN{}.
+\paragraph{Vérification.} Les coupures droites injectées dans des mailles saines (les deux bords d'une bande de 60~m sur 1,2~km, soit 20~\% de plus que le seuil) sont détectées \InjCoupureDet{} fois sur \InjCoupureN{}. Sans ce critère, leur rang médian passe de \AblCoupureAvec~\% à \AblCoupureSans~\% : aucun autre critère ne les voit.
 
 \begin{figure}[htbp]\centering
 \includegraphics[width=\linewidth]{ex_rectiligne.jpg}
@@ -77,7 +77,7 @@ Z_m = \frac{1}{N_m} \sum_{c \in \mathcal{E}_m} \left|\ell_c - \ell_c^{\mathrm{ex
 \end{equation}
 où $N_m$ est le nombre de pixels de la maille et $|c|$ la surface de l'enclave en pixels. La largeur moyenne est estimée par la surface divisée par la plus grande dimension ; une zone plus étroite que deux pixels est une bande fine.
 
-\paragraph{Vérification.} Les trous rectangulaires injectés (80~m sur 120~m) sont détectés \InjTrouDet{} fois sur \InjTrouN{} et affichés \InjTrouType{} fois avec le bon type. On a aussi cherché les trous directement dans les polygones publiés, sans passer par le raster : sur les 74 trous trouvés sur la 4G de ZEOP, ceux que l'outil ne marque pas comme zones isolées sont des creux en dégradé ou de petits cœurs de couverture limitée, comptés dans le morcellement de leur maille. C'est cette recherche qui a fixé deux règles du critère : un petit amas en L de quelques pixels reste une zone isolée, et une zone peut mêler deux niveaux.
+\paragraph{Vérification.} Les trous rectangulaires injectés (80~m sur 120~m) sont détectés \InjTrouDet{} fois sur \InjTrouN{} et affichés \InjTrouType{} fois avec le bon type. Sans ce critère, leur rang médian passe de \AblTrouAvec~\% à \AblTrouSans~\%. Une seconde vérification, faite directement sur les polygones publiés et indépendante du raster, retrouve les zones isolées de la carte (page validation, onglet « Seconde vérification des zones isolées »).
 
 \photo{piton_neiges.jpg}{https://science.nasa.gov/earth/earth-observatory/snow-peak-reunion-island-152265/}{Le Piton des Neiges et les cirques vus par Landsat~8. Avec un tel relief, une zone d'ombre radio peut être réelle : c'est pour cela que l'outil montre la photo aérienne et le relief à côté de chaque anomalie.}{NASA Earth Observatory, données Landsat de l'USGS, domaine public}
 
@@ -103,7 +103,7 @@ On garde les objets avec $\lambda_b \geq 150$~m, $w_b \leq 2{,}5$ pixels, $e_b \
 S_m = \frac{1}{p} \sum_{b \in \mathcal{B}_m} \lambda_b .
 \end{equation}
 
-\paragraph{Vérification.} Les bandes injectées (un pixel de large sur 500~m) sont détectées \InjBandeDet{} fois sur \InjBandeN{} et affichées \InjBandeType{} fois avec le bon type.
+\paragraph{Vérification.} Les bandes injectées (un pixel de large sur 500~m) sont détectées \InjBandeDet{} fois sur \InjBandeN{} et affichées \InjBandeType{} fois avec le bon type. Sans ce critère, leur rang médian passe de \AblBandeAvec~\% à \AblBandeSans~\%.
 
 \begin{figure}[htbp]\centering
 \includegraphics[width=\linewidth]{ex_bande.jpg}
@@ -185,13 +185,13 @@ On met $z_m$ à zéro s'il vaut moins de 3, ou si une voisine directe ressemble 
 \end{equation}
 où $t_m$ est son type. Le bâti explique les bandes fines, le morcellement, les petites zones isolées, les écarts au voisinage et les transitions ; le relief explique les transitions, les zones isolées, les écarts au voisinage et le morcellement. Une discontinuité rectiligne n'est jamais explicable : ni une ville ni une montagne ne tracent une ligne droite d'un kilomètre.
 
-\paragraph{Ce qu'en fait l'outil.} Une anomalie explicable n'est pas supprimée : une vraie erreur peut tomber en ville, et c'est à l'Arcep de trancher. Son score est multiplié par $1 - \alpha$ (avec $\alpha = 0{,}5$ par défaut), elle passe au vert sur la carte, et la raison est écrite à côté, avec les chiffres : part de bâti, nombre de bâtiments, dénivelé. Les anomalies sans explication clignotent pour attirer l'œil ; l'utilisateur peut couper le clignotement. Les deux seuils, 5~\% de bâti et 150~m de dénivelé, sont réglables dans l'onglet « Score » de l'outil.
+\paragraph{Ce qu'en fait l'outil.} Dans une première version, une anomalie explicable voyait son score divisé par deux et passait au vert sur la carte. En relisant les résultats avec l'Arcep, on a vu que cette règle faisait aussi disparaître de vrais défauts : une coupure de calcul qui tombe sur un village reste une coupure de calcul. Le terrain ne change donc plus le score. Il est affiché, avec ses chiffres (part de bâti, nombre de bâtiments, dénivelé), dans le détail de chaque maille, à côté de la photo aérienne : c'est une piste de lecture pour l'expert, pas un filtre. Les anomalies clignotent pour attirer l'œil ; l'utilisateur peut couper le clignotement.
 
-\paragraph{Le fond photo à la date de la carte.} Pour juger une anomalie, il faut voir le terrain tel qu'il était quand la carte a été calculée : un lotissement construit depuis peut expliquer, ou au contraire masquer, un découpage. L'outil choisit donc, dans le catalogue de l'IGN, le millésime de photo aérienne le plus proche de la fin du trimestre de la carte, et l'utilisateur peut revenir à la photo la plus récente d'un clic.
+\paragraph{Le fond photo à la date de la carte.} Pour juger une anomalie, il faut voir le terrain tel qu'il était quand la carte a été calculée : un lotissement construit depuis peut expliquer, ou au contraire masquer, un découpage. Les opérateurs calculent leurs cartes à partir de données de bâti qui ont elles-mêmes un peu d'âge ; l'outil prend donc par défaut le millésime de photo aérienne de l'IGN publié environ dix-huit mois avant la fin du trimestre de la carte, et l'utilisateur peut choisir une autre année ou la photo la plus récente d'un clic.
 
 \subsection{Réglages par type}\label{sec:reglages}
 
-Les seuils ci-dessous ont été fixés en regardant les objets un par un sur La Réunion, vérifiés par l'injection de défauts (section~\ref{sec:validation}), et, pour les frontières droites, fixés avec l'Arcep. Ils sont modifiables dans l'outil, dans l'onglet « Analyse ».
+Les seuils ci-dessous ont été fixés en regardant les objets un par un sur La Réunion, vérifiés par l'injection de défauts (section~\ref{sec:validation}), et, pour les frontières droites, fixés avec l'Arcep. Ils sont modifiables dans l'outil, dans l'onglet « Analyse ». La largeur des bandes est comptée en pixels de la carte d'origine, et non en pixels de calcul : 2~pixels valent 20~m sur une carte de La Réunion, mais environ 85~m sur une carte de métropole, dont la grille d'origine est plus grossière (section~\ref{sec:donnees}).
 
 \begin{table}[htbp]\centering\small
 \caption{Seuils par défaut et effet d'un réglage plus bas ou plus haut.}
@@ -199,7 +199,7 @@ Les seuils ci-dessous ont été fixés en regardant les objets un par un sur La 
 \toprule
 Seuil & Défaut & Plus bas & Plus haut \\
 \midrule
-Longueur d'une frontière droite & 1~km & coupures plus courtes (jusqu'à 100~m), mais les marches du raster créent des segments droits naturels & seules les limites de tuile très longues (jusqu'à 5~km) \\
+Longueur d'une frontière droite & 500~m (×~4 en métropole) & coupures plus courtes (jusqu'à 100~m), mais les marches du raster créent des segments droits naturels & seules les limites de tuile très longues (jusqu'à 5~km) \\
 Surface d'une zone isolée & 400~m² & poches de quelques pixels, plus de bruit & seules les poches nettes \\
 Écart de niveaux d'une zone isolée & 2 & le dégradé normal devient suspect & seulement rien dans du très bon, et l'inverse \\
 Longueur d'une bande fine & 150~m & les petites lanières reviennent, utile pour regarder une zone de près & seules les longues lanières \\
@@ -212,3 +212,24 @@ Confettis par maille & 4 & les mailles de relief remontent & seules les mailles 
 \bottomrule
 \end{tabularx}
 \end{table}
+
+\subsection{Préréglages}\label{presets}
+
+Régler dix seuils et sept poids un par un demande du temps et de l'habitude. À la demande de l'Arcep, qui pense aux équipes métier, l'outil propose trois préréglages qui fixent d'un coup les seuils, les poids des critères et le score de signalement. Ils ont été établis en comparant, sur la 4G de ZEOP à La Réunion, les objets retenus par chaque réglage avec la photo aérienne.
+
+\begin{table}[htbp]\centering\small
+\caption{Les trois préréglages livrés. Les valeurs non citées restent celles par défaut.}
+\begin{tabularx}{\linewidth}{@{}lYl@{}}
+\toprule
+Préréglage & Ce qui change & Score \\
+\midrule
+Optimisé (recommandé) & bandes d'au moins 250~m et poids~0,5 ; morcellement à partir de 8 confettis et poids~0,25 ; zones isolées d'au moins 800~m² ; frontières droites poids~1,5 ; transitions brutales poids~1,25 ; densité de frontières poids~0,5 & 0,90 \\
+Général (large) & aucun : tous les critères comptent autant, à trier soi-même dans l'export & 0,75 \\
+Défauts de fabrication (strict) & frontières droites d'au moins 1,5~km et poids~2 ; transitions d'au moins 150~m et poids~1,5 ; bandes d'au moins 300~m ; zones isolées de 2\,000~m² et 3 niveaux d'écart ; morcellement et densité de frontières ignorés & 0,95 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Chaque type d'anomalie porte aussi, dans la liste, un indicateur de pertinence de un à trois points : notre avis sur la probabilité qu'un objet de ce type soit un vrai défaut de la carte. Trois points pour les frontières droites et les transitions brutales, qui n'ont pas d'explication physique ; deux pour les zones isolées, les écarts au voisinage et les atypies combinées, à vérifier sur la photo ; un pour les bandes fines et le morcellement, le plus souvent du bruit de découpage.
+
+L'équipe peut créer ses propres préréglages et ajuster ceux qui sont livrés. Rien ne s'enregistre sans un récapitulatif « avant, après » et une confirmation ; chaque enregistrement garde la version précédente, l'original livré reste toujours récupérable, et le serveur refuse d'écraser une version qu'un autre membre de l'équipe aurait modifiée entre-temps.

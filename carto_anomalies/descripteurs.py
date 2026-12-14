@@ -47,7 +47,7 @@ BIT_PETIT = 32  # pixel d'une petite zone (interne, jamais surligné)
 # valeurs par défaut ; l'interface permet de les changer type par type et de
 # relancer l'analyse. Chaque valeur est justifiée dans le dossier.
 SEUILS_DEFAUT = {
-    "rect_longueur_m": 1000.0,  # demandé par l'Arcep : seules les coupures d'au moins 1 km l'intéressent
+    "rect_longueur_m": 500.0,  # voir la note sous ce dictionnaire
     "isole_surface_min_m2": 400.0,  # en dessous : un confetti, pas une zone (4 pixels de 10 m)
     "isole_ecart": 2,  # écart minimal de niveau entre la zone et ce qui l'entoure
     "bande_longueur_m": 150.0,  # longueur minimale d'une bande fine
@@ -58,7 +58,16 @@ SEUILS_DEFAUT = {
     "morcel_min": 4,  # confettis minimum dans une maille pour parler de morcellement
     "voisinage_z": 3.0,  # écart minimal au voisinage, en écarts robustes
 }
+# Frontières droites : 1 km au départ (demande de l'Arcep), ramené à 500 m le
+# 30 novembre 2026, compté sur une grille d'origine de 10 m (multiplié par la
+# taille du pixel d'origine ailleurs, voir calculer_descripteurs). Aucune frontière de La Réunion n'atteint 1 km (la plus
+# longue de la 4G de ZEOP fait 660 m), alors que l'excès de frontières droites
+# par rapport à des frontières naturelles commence vers 250 m (dossier,
+# expérience E1) : 500 m garde les plus nettes. Le préréglage « Défauts de
+# fabrication » reprend le kilomètre demandé par l'Arcep.
+
 # Seuils internes, non exposés.
+MORCEAU_MIN_PX = 4  # plus petit morceau d'une frontière droite inclinée (pente d'au plus 1/4)
 SURFACE_ENCLAVE_MAX_M2 = 50000.0  # 5 ha : au-delà ce n'est plus une "petite" zone
 LISSAGE_TRANSITIONS = 20.0  # paires fictives ajoutées pour stabiliser le ratio
 # Compatibilité avec les anciens noms
@@ -113,6 +122,86 @@ def _runs(E: np.ndarray):
     return rs, cs, ce - cs
 
 
+def _chainer(ligne: np.ndarray, debut: np.ndarray, lg: np.ndarray, na: np.ndarray, nb: np.ndarray, seuil: int) -> list:
+    """Frontières droites légèrement inclinées.
+
+    Sur le raster de 10 m, une frontière droite qui n'est pas exactement
+    horizontale ou verticale devient un escalier : des morceaux droits sur
+    des lignes voisines, chacun commençant là où finit le précédent. C'est le
+    cas de toutes les cartes de métropole, dont la grille d'origine suit les
+    méridiens et les parallèles et apparaît tournée de 1 à 5 degrés en
+    Lambert-93 : une coupure parfaitement droite de 2 km y était découpée en
+    morceaux de 100 à 500 m, tous sous le seuil.
+
+    On recolle ces morceaux quand ils forment une droite discrète : même
+    paire de niveaux, une marche d'une seule ligne, toujours dans le même
+    sens, et des morceaux intérieurs de longueurs presque égales (à deux
+    pixels près ; les deux bouts peuvent être plus courts). Rend la liste des
+    chaînes retenues (indices des morceaux, dans l'ordre), d'au moins deux
+    morceaux et d'au moins `seuil` pixels de long en tout."""
+    garder = np.flatnonzero(lg >= MORCEAU_MIN_PX)
+    if len(garder) < 2:
+        return []
+    li, de, lo = ligne[garder].astype(np.int64), debut[garder].astype(np.int64), lg[garder].astype(np.int64)
+    pa, pb = na[garder], nb[garder]
+    base = int(max(de.max(), (de + lo).max())) + 3
+    cles = li * base + de
+    ordre = np.argsort(cles, kind="stable")
+    tri = cles[ordre]
+
+    def successeur(delta):
+        voulu = (li + delta) * base + (de + lo)
+        k = np.searchsorted(tri, voulu)
+        k = np.minimum(k, len(tri) - 1)
+        ok = tri[k] == voulu
+        j = np.where(ok, ordre[k], -1)
+        meme = (j >= 0) & (pa[np.maximum(j, 0)] == pa) & (pb[np.maximum(j, 0)] == pb)
+        return np.where(meme, j, -1)
+
+    chaines = []
+    for delta in (1, -1):
+        suiv = successeur(delta)
+        if not (suiv >= 0).any():
+            continue
+        a_pred = np.zeros(len(li), dtype=bool)
+        a_pred[suiv[suiv >= 0]] = True
+        for i0 in np.flatnonzero((suiv >= 0) & ~a_pred):
+            morceaux = [int(i0)]
+            i = int(i0)
+            while suiv[i] >= 0:
+                i = int(suiv[i])
+                morceaux.append(i)
+            if lo[morceaux].sum() < seuil:
+                continue
+            # Découpe en droites régulières : on ajoute les morceaux tant que
+            # les morceaux intérieurs restent de longueurs presque égales.
+            cour = [morceaux[0]]
+            for m in morceaux[1:]:
+                essai = cour + [m]
+                inter = lo[essai[1:-1]] if len(essai) > 2 else lo[essai]
+                if len(essai) > 2 and (inter.max() - inter.min() > 2 or lo[essai[0]] > inter.max() + 2):
+                    if len(cour) >= 2 and lo[cour].sum() >= seuil:
+                        chaines.append(cour)
+                    cour = [m]
+                else:
+                    cour = essai
+            if len(cour) >= 2 and lo[cour].sum() >= seuil:
+                inter = lo[cour[1:-1]]
+                if len(inter) == 0 or lo[cour[-1]] <= inter.max() + 2:
+                    chaines.append(cour)
+                elif len(cour) > 2 and lo[cour[:-1]].sum() >= seuil:
+                    chaines.append(cour[:-1])
+    # Un morceau ne sert qu'à une chaîne : la plus longue.
+    chaines.sort(key=lambda c: -int(lo[c].sum()))
+    pris = set()
+    retenues = []
+    for c in chaines:
+        if pris.isdisjoint(c):
+            pris.update(c)
+            retenues.append([int(garder[i]) for i in c])
+    return retenues
+
+
 def _aretes(L: np.ndarray):
     """Paires de pixels voisins (4-connexité) de niveaux différents, dans les
     deux sens, en indices à plat. Calculées une fois : elles servent à savoir
@@ -144,9 +233,27 @@ def _classes_voisines(lab: np.ndarray, nlab: int, L: np.ndarray, k: int, garder:
     return comptes
 
 
-def calculer_descripteurs(L: np.ndarray, grille: Grille, maillage: Maillage, binaire: bool = False, progression=None, bloc: int = 256, seuils: dict | None = None) -> ResultatDescripteurs:
+def facteur_pixel(cote_source: float | None, res: float) -> int:
+    """Combien de pixels de calcul fait le pixel d'origine de l'opérateur.
+
+    Les seuils exprimés « en pixels » (largeur d'une bande fine) parlent du
+    pixel de la carte d'origine, pas de notre grille de calcul. À La Réunion
+    c'est la même chose (10 m). En métropole le pixel d'origine fait environ
+    43 x 62 m et on calcule à 10 m : une bande d'un ou deux pixels d'origine
+    fait 40 à 90 m de large, soit 4 à 9 pixels de calcul. Tant qu'on comptait
+    en pixels de calcul (2 pixels = 20 m), aucune bande ne pouvait exister en
+    métropole : c'est pour ça qu'elles avaient disparu de la France entière
+    quand le calcul est passé de 50 m à 10 m (version du 3 novembre)."""
+    if not cote_source or cote_source <= res * 1.5:
+        return 1
+    return max(1, int(round(cote_source / res)))
+
+
+def calculer_descripteurs(L: np.ndarray, grille: Grille, maillage: Maillage, binaire: bool = False, progression=None, bloc: int = 256, seuils: dict | None = None,
+                          cote_source: float | None = None) -> ResultatDescripteurs:
     S = {**SEUILS_DEFAUT, **(seuils or {})}
     H, W, res = grille.H, grille.W, grille.res
+    fp = facteur_pixel(cote_source, res)
     n = maillage.n
     drapeaux = np.zeros((H, W), dtype=np.uint8)
     Lp = np.pad(L, 1, constant_values=HORS_ZONE)
@@ -156,20 +263,30 @@ def calculer_descripteurs(L: np.ndarray, grille: Grille, maillage: Maillage, bin
     diff = np.zeros(n, dtype=np.int64)
     rect_long = np.zeros(n, dtype=np.float64)
     rect_max = np.zeros(n, dtype=np.float64)
-    seuil_run = max(4, math.ceil(S["rect_longueur_m"] / res))
+    # La longueur d'une frontière droite se compte comme la largeur des
+    # bandes : sur une carte à gros pixels d'origine (environ 43 x 62 m en
+    # métropole), le bord plat d'une forme naturelle est fait de gros pixels
+    # et peut aligner 800 m ; le seuil est donc multiplié par la taille du
+    # pixel d'origine (500 m à La Réunion, environ 2 km en métropole).
+    seuil_run = max(4, math.ceil(S["rect_longueur_m"] * fp / res))
     hist_runs = np.zeros(1, dtype=np.int64)
-    runs = {k: [] for k in ("sens", "r", "c", "lg", "niv_a", "niv_b")}
+    runs = {k: [] for k in ("sens", "r", "c", "lg", "niv_a", "niv_b", "r2", "c2", "long_m")}
     niveaux_presents = (0, 3) if binaire else (0, 1, 2, 3)
 
-    def ajouter_runs(rows, cols, longueurs, sens):
-        """Accumule les longues frontières droites dans les mailles."""
+    def histogramme_runs(longueurs):
+        """Histogramme de toutes les frontières droites (rareté, expérience E1)."""
         nonlocal hist_runs
+        if not len(longueurs):
+            return
         h = np.bincount(longueurs)
         if len(h) > len(hist_runs):
             h[: len(hist_runs)] += hist_runs
             hist_runs = h
         else:
             hist_runs[: len(h)] += h
+
+    def ajouter_runs(rows, cols, longueurs, sens):
+        """Accumule les longues frontières droites dans les mailles."""
         garder = longueurs >= seuil_run
         rows, cols, longueurs = rows[garder], cols[garder], longueurs[garder]
         if not len(longueurs):
@@ -207,10 +324,50 @@ def calculer_descripteurs(L: np.ndarray, grille: Grille, maillage: Maillage, bin
         else:
             mr, mc = rows + longueurs // 2, cols
             na, nb = L[mr, mc], L[mr, np.minimum(mc + 1, W - 1)]
-        for k, v in zip(("sens", "r", "c", "lg", "niv_a", "niv_b"), (np.full(len(rows), sens), rows, cols, longueurs, na, nb), strict=True):
+        r2, c2 = (rows, cols + longueurs) if sens == "h" else (rows + longueurs, cols)
+        for k, v in zip(("sens", "r", "c", "lg", "niv_a", "niv_b", "r2", "c2", "long_m"),
+                        (np.full(len(rows), sens), rows, cols, longueurs, na, nb, r2, c2, longueurs * float(res)), strict=True):
             runs[k].append(np.asarray(v))
         np.add.at(rect_long, ids, longueurs * res)
         np.maximum.at(rect_max, ids, longueurs * res)
+        drapeaux[pr, pc] |= BIT_RECTILIGNE
+
+    def ajouter_chaine(rows, cols, longueurs, sens):
+        """Une frontière droite inclinée, faite de plusieurs morceaux."""
+        if sens == "h":
+            pr = np.repeat(rows, longueurs)
+            pc = np.concatenate([np.arange(c, c + l) for c, l in zip(cols, longueurs, strict=True)])
+            cote_b = drapeaux[np.minimum(pr + 1, H - 1), pc] & BIT_BANDE
+            # Extrémités de la frontière : début du premier morceau, fin du dernier.
+            r_a, c_a, r_b, c_b = rows[0], cols[0], rows[-1], cols[-1] + longueurs[-1]
+            dx, dy = (c_b - c_a), (r_b - r_a)
+        else:
+            pc = np.repeat(cols, longueurs)
+            pr = np.concatenate([np.arange(r, r + l) for r, l in zip(rows, longueurs, strict=True)])
+            cote_b = drapeaux[pr, np.minimum(pc + 1, W - 1)] & BIT_BANDE
+            r_a, c_a, r_b, c_b = rows[0], cols[0], rows[-1] + longueurs[-1], cols[-1]
+            dx, dy = (c_b - c_a), (r_b - r_a)
+        fin = ((drapeaux[pr, pc] & BIT_BANDE) | cote_b) > 0
+        if fin.mean() > 0.5:
+            return  # bord d'une bande fine : déjà compté comme bande
+        long_m = float(math.hypot(dx, dy) * res)
+        m = len(rows) // 2
+        if sens == "h":
+            x = grille.x0 + (c_a + c_b) / 2 * res
+            y = grille.y1 - ((r_a + r_b) / 2 + 1) * res
+            na, nb = L[rows[m], cols[m] + longueurs[m] // 2], L[min(rows[m] + 1, H - 1), cols[m] + longueurs[m] // 2]
+        else:
+            x = grille.x0 + ((c_a + c_b) / 2 + 1) * res
+            y = grille.y1 - (r_a + r_b) / 2 * res
+            na, nb = L[rows[m] + longueurs[m] // 2, cols[m]], L[rows[m] + longueurs[m] // 2, min(cols[m] + 1, W - 1)]
+        i = int(maillage.indice(np.array([x]), np.array([y]))[0])
+        if not 0 <= i < n:
+            return
+        for k, v in zip(("sens", "r", "c", "lg", "niv_a", "niv_b", "r2", "c2", "long_m"),
+                        (sens, r_a, c_a, int(longueurs.sum()), na, nb, r_b, c_b, long_m), strict=True):
+            runs[k].append(np.asarray([v]))
+        rect_long[i] += long_m
+        rect_max[i] = max(rect_max[i], long_m)
         drapeaux[pr, pc] |= BIT_RECTILIGNE
 
     def cellule_centroide(sr, sc, t):
@@ -284,7 +441,7 @@ def calculer_descripteurs(L: np.ndarray, grille: Grille, maillage: Maillage, bin
             # pas en être une : un petit amas en L de cinq pixels reste une
             # zone isolée, même si sa largeur moyenne est sous deux pixels.
             longue = etendue * res >= S["bande_longueur_m"]
-            enclave[cand[(taille[cand] / etendue < 2) & longue]] = False
+            enclave[cand[(taille[cand] / etendue < 2 * fp) & longue]] = False
 
         flat = drapeaux.ravel()
         flat[petit[lab.ravel()]] |= BIT_PETIT
@@ -425,8 +582,9 @@ def calculer_descripteurs(L: np.ndarray, grille: Grille, maillage: Maillage, bin
     # « sliver polygons », une lanière coincée au milieu d'une autre zone.
     if progression:
         progression("Bandes fines", 0.32)
-    larg = max(1, int(round(S["bande_largeur_px"])))
+    larg = max(1, int(round(S["bande_largeur_px"]))) * fp  # en pixels de calcul
     struct = np.ones((larg + 1, larg + 1), dtype=bool)
+    cote_ouv = larg + 1 if (larg + 1) % 2 else larg + 2  # fenêtre impaire, centrée
     bande_min_px = S["bande_longueur_m"] / res
     bandes = {k: [] for k in ("niveau", "autour", "longueur_m", "largeur_m", "pixels", "graine", "r0", "r1", "c0", "c1")}
     longueurs_bandes = []
@@ -436,7 +594,14 @@ def calculer_descripteurs(L: np.ndarray, grille: Grille, maillage: Maillage, bin
     del micro_tout
     for i, k in enumerate(niveaux_presents):
         M = L == k
-        fin = M & ~ndimage.binary_opening(M, structure=struct) & ~exclu_bande
+        if fp == 1:
+            ouvert = ndimage.binary_opening(M, structure=struct)
+        else:
+            # Grand carré : deux filtres séparables, bien plus rapides qu'une
+            # ouverture binaire avec un élément de 9 x 9 pixels.
+            ouvert = ndimage.maximum_filter(ndimage.minimum_filter(M, size=cote_ouv), size=cote_ouv)
+        fin = M & ~ouvert & ~exclu_bande
+        del ouvert
         del M
         lab, nlab = ndimage.label(fin, structure=np.ones((3, 3), dtype=bool))
         del fin
@@ -570,27 +735,58 @@ def calculer_descripteurs(L: np.ndarray, grille: Grille, maillage: Maillage, bin
         del lab
 
     # Passe 3 : frontières droites. Faite après les bandes pour que leurs
-    # bords ne soient pas comptés deux fois. Horizontales par blocs de
-    # lignes, verticales par blocs de colonnes.
+    # bords ne soient pas comptés deux fois. On relève d'abord toutes les
+    # suites droites, horizontales par blocs de lignes et verticales par
+    # blocs de colonnes, puis on garde les longues et on recolle les
+    # escaliers réguliers (frontières droites inclinées, voir _chainer).
+    suites = {"h": [], "v": []}
     for b0 in range(0, H, bloc):
         b1 = min(b0 + bloc, H)
         if progression:
-            progression("Frontières rectilignes", 0.84 + 0.04 * b0 / H)
+            progression("Frontières rectilignes", 0.84 + 0.03 * b0 / H)
         C = L[b0:b1]
         bas = Lp[b0 + 2 : b1 + 2, 1:-1]
         E = (C <= 3) & (bas <= 3) & (bas != C)
         rs, cs, lg = _runs(E)
-        ajouter_runs(rs + b0, cs, lg, "h")
+        suites["h"].append((rs + b0, cs, lg))
 
     for c0 in range(0, W - 1, bloc):
         c1 = min(c0 + bloc, W - 1)
         if progression:
-            progression("Frontières rectilignes", 0.88 + 0.04 * c0 / W)
+            progression("Frontières rectilignes", 0.87 + 0.03 * c0 / W)
         A = L[:, c0:c1]
         B = L[:, c0 + 1 : c1 + 1]
         E = (A <= 3) & (B <= 3) & (A != B)
         rs, cs, lg = _runs(np.ascontiguousarray(E.T))  # lignes de E.T = colonnes
-        ajouter_runs(cs, rs + c0, lg, "v")
+        suites["v"].append((cs, rs + c0, lg))
+
+    for sens in ("h", "v"):
+        if progression:
+            progression("Frontières droites inclinées", 0.90 + (0.02 if sens == "v" else 0))
+        if not suites[sens]:
+            continue
+        rows = np.concatenate([t[0] for t in suites[sens]]).astype(np.int64)
+        cols = np.concatenate([t[1] for t in suites[sens]]).astype(np.int64)
+        lgs = np.concatenate([t[2] for t in suites[sens]]).astype(np.int64)
+        suites[sens] = None
+        histogramme_runs(lgs)
+        # Niveaux de part et d'autre, au milieu de chaque suite.
+        if sens == "h":
+            mr, mc = rows, cols + lgs // 2
+            na, nb = L[mr, mc], L[np.minimum(mr + 1, H - 1), mc]
+            ligne, debut = rows, cols
+        else:
+            mr, mc = rows + lgs // 2, cols
+            na, nb = L[mr, mc], L[mr, np.minimum(mc + 1, W - 1)]
+            ligne, debut = cols, rows
+        chaines = _chainer(ligne, debut, lgs, na, nb, seuil_run)
+        dans_chaine = np.zeros(len(lgs), dtype=bool)
+        for c in chaines:
+            dans_chaine[c] = True
+        seules = ~dans_chaine
+        ajouter_runs(rows[seules], cols[seules], lgs[seules], sens)
+        for c in chaines:
+            ajouter_chaine(rows[c], cols[c], lgs[c], sens)
 
     # Assemblage par maille -------------------------------------------------
     if progression:

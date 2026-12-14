@@ -6,14 +6,16 @@ sépare de la très bonne couverture d'une couverture limitée en ligne
 parfaitement droite ». On extrait donc des objets géométriques, chacun avec
 ses mesures et sa rareté sur l'ensemble de la zone :
 
-- segment rectiligne : une frontière droite d'au moins 1 km (réglable) ;
+- segment rectiligne : une frontière droite d'au moins 500 m (réglable), même légèrement inclinée ;
 - zone isolée : un trou ou un îlot de plus de 400 m², bordé sur au moins
   80 % de son contour par un même niveau, avec au moins deux niveaux d'écart ;
 - bande fine : une lanière d'au plus deux pixels de large et d'au moins
   150 m de long, coincée dans un même niveau (l'équivalent raster des
   « sliver polygons » en SIG) ;
 - transition brutale : une portion de frontière d'au moins 100 m où l'on
-  passe d'un niveau à un niveau non voisin sans palier intermédiaire.
+  passe d'un niveau à un niveau non voisin sans palier intermédiaire ;
+- morcellement : les confettis d'une maille morcelée (au moins 4 par
+  défaut), regroupés en un seul objet par maille pour pouvoir les montrer.
 
 Toutes ces valeurs sont des réglages par défaut, modifiables dans l'outil.
 
@@ -24,11 +26,14 @@ permet d'écrire « 3 frontières sur 1,2 million sont aussi longues ».
 
 from __future__ import annotations
 
+import math
+import threading
+
 import numpy as np
 import shapely
 from scipy import ndimage
 
-from .descripteurs import BIT_BANDE, BIT_BRUTAL, BIT_ENCLAVE
+from .descripteurs import BIT_BANDE, BIT_BRUTAL, BIT_ENCLAVE, BIT_MICRO
 from .lecture import NOMS_NIVEAUX
 
 HUIT = np.ones((3, 3), dtype=bool)  # 8-connexité : une bande en diagonale reste d'un seul tenant
@@ -85,6 +90,19 @@ def _rarete_queue(valeurs_toutes: np.ndarray, v: np.ndarray) -> np.ndarray:
     return (len(tri) - np.searchsorted(tri, v, side="left")) / max(len(tri), 1)
 
 
+def _union_pixels(m: np.ndarray, g, r0: int, c0: int):
+    """Union de rectangles : une boîte par suite horizontale de pixels."""
+    res = g.res
+    boites = []
+    for i in range(m.shape[0]):
+        ligne = np.concatenate([[0], m[i].astype(np.int8), [0]])
+        d = np.diff(ligne)
+        for a, b in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1), strict=True):
+            y0 = g.y1 - (r0 + i + 1) * res
+            boites.append(shapely.box(g.x0 + (c0 + a) * res, y0, g.x0 + (c0 + b) * res, y0 + res))
+    return shapely.union_all(boites)
+
+
 class Objets:
     """Table des objets d'anomalie d'une analyse."""
 
@@ -101,36 +119,52 @@ class Objets:
         if len(ru["lg"]):
             total = R.hist_runs.sum()
             cumul = np.cumsum(R.hist_runs[::-1])[::-1]  # nombre de frontières >= longueur
+            n_hist = len(cumul)
             for i in range(len(ru["lg"])):
                 sens, r, c, lg = ru["sens"][i], int(ru["r"][i]), int(ru["c"][i]), int(ru["lg"][i])
-                if sens == "h":
-                    x, y = grille.x0 + (c + lg / 2) * res, grille.y1 - (r + 1) * res
-                    cotes = ("nord", "sud")
+                # r2, c2, long_m : ajoutés avec les frontières inclinées ; une
+                # analyse plus ancienne ne les a pas (frontière d'un seul tenant).
+                if "r2" in ru and len(ru["r2"]) == len(ru["lg"]):
+                    r2, c2, long_m = int(ru["r2"][i]), int(ru["c2"][i]), float(ru["long_m"][i])
                 else:
-                    x, y = grille.x0 + (c + 1) * res, grille.y1 - (r + lg / 2) * res
+                    r2, c2, long_m = (r, c + lg, lg * res) if sens == "h" else (r + lg, c, lg * res)
+                incline = (r2 != r) if sens == "h" else (c2 != c)
+                if sens == "h":
+                    x, y = grille.x0 + (c + c2) / 2 * res, grille.y1 - ((r + r2) / 2 + 1) * res
+                    cotes = ("nord", "sud")
+                    angle = math.degrees(math.atan2(abs(r2 - r), max(abs(c2 - c), 1)))
+                else:
+                    x, y = grille.x0 + ((c + c2) / 2 + 1) * res, grille.y1 - (r + r2) / 2 * res
                     cotes = ("ouest", "est")
+                    angle = math.degrees(math.atan2(abs(c2 - c), max(abs(r2 - r), 1)))
                 na, nb = int(ru["niv_a"][i]), int(ru["niv_b"][i])
-                rare = cumul[lg] / total
+                k = min(max(int(round(long_m / res)), 0), n_hist - 1)
+                n_sup = int(cumul[k]) if long_m / res < n_hist else 0
+                rare = max(n_sup, 1) / total  # au moins elle-même
+                orient = "est-ouest" if sens == "h" else "nord-sud"
+                forme_txt = f"droite de {long_m:.0f} m, orientée {orient}" + (f" et inclinée de {angle:.1f}°" if incline else "")
                 lignes.append(
                     {
                         "type": "Discontinuité rectiligne",
                         "forme": "segment",
                         "x": x,
                         "y": y,
-                        "longueur_m": lg * res,
-                        "orientation": "est-ouest" if sens == "h" else "nord-sud",
+                        "longueur_m": round(long_m),
+                        "orientation": orient + (f", inclinée de {angle:.1f}°" if incline else ""),
                         "niv_a": na,
                         "niv_b": nb,
                         "cotes": cotes,
                         "rarete": float(rare),
-                        "rare_n": int(cumul[lg]),
+                        "rare_n": max(n_sup, 1),
                         "rare_total": int(total),
-                        "geo": ("segment", sens, r, c, lg),
+                        "geo": ("segment", sens, r, c, lg, r2, c2),
                         "texte": (
-                            f"Frontière parfaitement droite de {lg * res:.0f} m, orientée {('est-ouest' if sens == 'h' else 'nord-sud')}, "
-                            f"entre {_niv(na)} au {cotes[0]} et {_niv(nb)} au {cotes[1]}. "
-                            f"Sur les {_n(total)} frontières droites de la zone, {_n(cumul[lg])} "
-                            f"{_pluriel(int(cumul[lg]), 'est', 'sont')} au moins aussi {_pluriel(int(cumul[lg]), 'longue', 'longues')}."
+                            f"Frontière {forme_txt}, entre {_niv(na)} au {cotes[0]} et {_niv(nb)} au {cotes[1]}. "
+                            + (f"Sur les {_n(total)} frontières droites de la zone, {_n(n_sup)} "
+                               f"{_pluriel(n_sup, 'est', 'sont')} au moins aussi {_pluriel(n_sup, 'longue', 'longues')}."
+                               if n_sup else
+                               f"Aucune des {_n(total)} frontières droites d'un seul tenant de la zone n'est aussi longue : "
+                               f"celle-ci est faite de morceaux alignés, comme le dessinent les limites de calcul sur une grille inclinée.")
                         ),
                     }
                 )
@@ -222,6 +256,11 @@ class Objets:
                 for i in range(len(cr["taille"])):
                     lignes.append(self._objet_pixels("Transition brutale", "rupture", cr, i, rare[i], BIT_BRUTAL))
 
+        # 5. Morcellement : un objet par maille morcelée, qui regroupe ses
+        # confettis (sinon chaque confetti, d'un à quatre pixels, serait un
+        # objet à part, et il y en a des milliers).
+        lignes += self._lignes_morcellement()
+
         # Rattachement aux mailles ----------------------------------------------
         self.table = []
         if lignes:
@@ -239,6 +278,100 @@ class Objets:
             self.par_maille.setdefault(o["maille"], []).append(o["id"])
         for ids in self.par_maille.values():
             ids.sort(key=lambda j: self.table[j]["rarete"])
+        self._morcel_ok = True
+
+    def _lignes_morcellement(self) -> list:
+        R, g, m = self.R, self.grille, self.maillage
+        X = getattr(R, "X", None) or {}
+        if "micro_zones" not in X or "n_micro" not in (R.detail or {}):
+            return []
+        mz = np.asarray(X["micro_zones"])
+        nm = np.asarray(R.detail["n_micro"])
+        ks = np.flatnonzero(mz > 0)
+        if not len(ks):
+            return []
+        ref = nm[nm > 0]
+        rare = _rarete_queue(ref, nm[ks])
+        cx, cy = m.centres(R.ids[ks])
+        hexa = m.sommets(R.ids[ks])
+        res = g.res
+        lignes = []
+        for n_, (k, x, y, h) in enumerate(zip(ks, cx, cy, hexa, strict=True)):
+            xs, ys = h[:, 0], h[:, 1]
+            c0 = max(0, int(np.floor((xs.min() - g.x0) / res)))
+            c1 = min(g.W - 1, int(np.floor((xs.max() - g.x0) / res)))
+            r0 = max(0, int(np.floor((g.y1 - ys.max()) / res)))
+            r1 = min(g.H - 1, int(np.floor((g.y1 - ys.min()) / res)))
+            if r1 < r0 or c1 < c0:
+                continue
+            bloc = (R.drapeaux[r0 : r1 + 1, c0 : c1 + 1] & BIT_MICRO) > 0
+            if not bloc.any():
+                continue
+            poly = shapely.Polygon(h)
+            rr, cc = np.nonzero(bloc)
+            dedans = shapely.contains_xy(poly, g.x0 + (c0 + cc + 0.5) * res, g.y1 - (r0 + rr + 0.5) * res)
+            px = int(dedans.sum())
+            if px == 0:
+                continue
+            niveaux = np.unique(self.L[r0 : r1 + 1, c0 : c1 + 1][rr[dedans], cc[dedans]])
+            niveaux = niveaux[niveaux <= 3]
+            n_conf = int(nm[k])
+            n_sup = max(1, int(round(rare[n_] * len(ref))))
+            o = {
+                "type": "Morcellement",
+                "forme": "confettis",
+                "x": float(x),
+                "y": float(y),
+                "pixels": px,
+                "confettis": n_conf,
+                "surface_m2": round(px * res * res),
+                "etendue_m": float(m.pas),
+                "niveaux": [int(v) for v in niveaux],
+                "rarete": float(rare[n_]),
+                "rare_n": n_sup,
+                "rare_total": int(len(ref)),
+                "geo": ("hexagone", BIT_MICRO, r0, r1, c0, c1, tuple(float(v) for v in h[:, :2].ravel())),
+                "texte": (
+                    f"{_n(n_conf)} confettis de couverture dans la maille ({_n(px * res * res)} m² en tout) : de très petites "
+                    f"zones, de moins de {_n(R.seuils.get('isole_surface_min_m2', 400) if R.seuils else 400)} m² chacune, "
+                    f"d'un niveau qui tranche avec ce qui les entoure. Elles sont surlignées en violet sur la carte. "
+                    f"Sur les {_n(len(ref))} mailles de la zone qui ont des confettis, {_n(n_sup)} "
+                    f"{_pluriel(n_sup, 'en a', 'en ont')} au moins autant."
+                ),
+            }
+            lignes.append(o)
+        return lignes
+
+    _verrou = threading.Lock()
+
+    def completer(self) -> None:
+        """Ajoute les objets de morcellement à une table calculée avant qu'ils
+        existent (analyse préparée et gardée sur le disque). Les numéros des
+        objets déjà présents ne changent pas."""
+        if getattr(self, "_morcel_ok", False):
+            return
+        with Objets._verrou:
+            if getattr(self, "_morcel_ok", False):
+                return
+            try:
+                lignes = self._lignes_morcellement()
+            except Exception:  # noqa: BLE001 - un objet en moins vaut mieux qu'une page en erreur
+                lignes = []
+            if lignes:
+                x = np.array([o["x"] for o in lignes])
+                y = np.array([o["y"] for o in lignes])
+                cellules = self._pos[self.maillage.indice(x, y)]
+                touchees = set()
+                for o, cell in zip(lignes, cellules, strict=True):
+                    if cell >= 0:
+                        o["maille"] = int(cell)
+                        o["id"] = len(self.table)
+                        self.table.append(o)
+                        self.par_maille.setdefault(o["maille"], []).append(o["id"])
+                        touchees.add(o["maille"])
+                for c in touchees:
+                    self.par_maille[c].sort(key=lambda j: self.table[j]["rarete"])
+            self._morcel_ok = True
 
     def _objet_pixels(self, type_, forme, comp, i, rare, bit):
         g = self.grille
@@ -282,6 +415,11 @@ class Objets:
         g = self.grille
         res = g.res
         geo = self.table[oid]["geo"]
+        if geo[0] == "segment" and len(geo) == 7:
+            _, sens, r, c, lg, r2, c2 = geo
+            if sens == "h":
+                return shapely.LineString([(g.x0 + c * res, g.y1 - (r + 1) * res), (g.x0 + c2 * res, g.y1 - (r2 + 1) * res)])
+            return shapely.LineString([(g.x0 + (c + 1) * res, g.y1 - r * res), (g.x0 + (c2 + 1) * res, g.y1 - r2 * res)])
         if geo[0] == "segment":
             _, sens, r, c, lg = geo
             if sens == "h":
@@ -289,19 +427,20 @@ class Objets:
                 return shapely.LineString([(g.x0 + c * res, y), (g.x0 + (c + lg) * res, y)])
             x = g.x0 + (c + 1) * res
             return shapely.LineString([(x, g.y1 - r * res), (x, g.y1 - (r + lg) * res)])
+        if geo[0] == "hexagone":
+            _, bit, r0, r1, c0, c1, h = geo
+            m = (self.R.drapeaux[r0 : r1 + 1, c0 : c1 + 1] & bit) > 0
+            poly = shapely.Polygon(np.asarray(h).reshape(-1, 2))
+            rr, cc = np.nonzero(m)
+            dedans = shapely.contains_xy(poly, g.x0 + (c0 + cc + 0.5) * res, g.y1 - (r0 + rr + 0.5) * res)
+            m[:] = False
+            m[rr[dedans], cc[dedans]] = True
+            return _union_pixels(m, g, r0, c0)
         quoi, val, r, c, r0, r1, c0, c1 = geo
         bloc = self.L[r0 : r1 + 1, c0 : c1 + 1] == val if quoi == "classe" else (self.R.drapeaux[r0 : r1 + 1, c0 : c1 + 1] & val) > 0
         lab, _ = ndimage.label(bloc, structure=HUIT if quoi == "drapeau" else None)
         m = lab == lab[r - r0, c - c0]
-        # Union de rectangles : une boîte par suite horizontale de pixels.
-        boites = []
-        for i in range(m.shape[0]):
-            ligne = np.concatenate([[0], m[i].astype(np.int8), [0]])
-            d = np.diff(ligne)
-            for a, b in zip(np.flatnonzero(d == 1), np.flatnonzero(d == -1), strict=True):
-                y0 = g.y1 - (r0 + i + 1) * res
-                boites.append(shapely.box(g.x0 + (c0 + a) * res, y0, g.x0 + (c0 + b) * res, y0 + res))
-        return shapely.union_all(boites)
+        return _union_pixels(m, g, r0, c0)
 
     def resume(self) -> dict:
         types = {}

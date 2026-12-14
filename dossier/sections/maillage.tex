@@ -54,31 +54,10 @@ Avec les critères révisés, le résultat (figure~\ref{fig:maillage}) ne se lit
 
 \subsection{La France entière}
 
-À 10~m, la France métropolitaine compte plus de 5 milliards de pixels : le raster ne tient pas en mémoire d'un seul bloc. On garde pourtant exactement le même calcul, sur une grille de 10~m et avec des mailles de taille fixe, en le découpant en tuiles de 25~km. Chaque tuile est calculée avec une marge de 3~km, pour que ses mailles du bord voient leurs voisines, et ne garde que les mailles dont le centre est dans la tuile. Toutes les tuiles partagent le même maillage (même origine) : les hexagones se raccordent exactement d'une tuile à l'autre. La mer et l'étranger sont repérés sur un aperçu national à 100~m, puisqu'une tuile seule ne voit pas la côte. Les mailles de toutes les tuiles sont ensuite notées ensemble par les trois détecteurs, comme pour une petite carte.
+À 10~m, la France métropolitaine compte plus de 5 milliards de pixels : le raster ne tient pas en mémoire d'un seul bloc. On garde pourtant exactement le même calcul, à 10~m et avec des mailles de 500~m, en le découpant en tuiles de 25~km. Chaque tuile est calculée avec une marge de 3~km, pour que ses mailles du bord voient leurs voisines, et ne garde que les mailles dont le centre est dans la tuile. Toutes les tuiles partagent le même maillage (même origine) : les hexagones se raccordent exactement d'une tuile à l'autre. La mer et l'étranger sont repérés sur un aperçu national à 100~m, puisqu'une tuile seule ne voit pas la côte. Les mailles de toutes les tuiles sont ensuite notées ensemble par les trois détecteurs, comme pour une petite carte.
 
 Sur La Réunion, le calcul par tuiles de 20~km redonne le même raster qu'un calcul d'un bloc (6 pixels différents sur 36 millions) et retrouve 143 des 153 mailles signalées ; les autres sont décalées d'une maille, parce que le maillage n'a pas la même origine.
-
-En métropole, le pixel des cartes de l'opérateur ne fait pas 10~m mais environ 42 sur 61~m, et il est légèrement tourné par rapport aux axes de la projection. Une maille de 500~m n'en contient qu'environ 85, trop peu pour que les proportions soient stables ; on conseille donc des mailles de 1\,000~m pour la France entière, soit environ 340 pixels d'origine par maille et 640\,000 mailles pour la métropole. Le temps de calcul dépend peu de la taille des mailles, puisque presque tout le temps sert à parcourir les pixels ; c'est la mémoire qui limite les petites tailles.
 
 \subsection{Ce que le maillage ne fait pas}
 
 Le maillage sert à lire, comparer et prioriser. Il ne sert pas à localiser précisément le défaut : c'est le rôle des objets d'anomalie, calculés au pixel près. Dans l'outil, on voit les deux niveaux ensemble : la maille indique où regarder, l'objet montre exactement quoi.
-
-Il ne sert pas non plus à compter. En analysant la même carte avec des mailles de tailles différentes, le nombre de mailles signalées change, alors que le nombre de défauts réels, mesurés au pixel, ne change presque pas (tableau ci-dessous). Une frontière droite de 1,5~km tombe dans une seule maille de 1\,000~m mais traverse trois mailles de 500~m ; et le score est relatif, chaque maille étant comparée aux autres mailles de la même carte. Dire « tant de km² d'anomalies » n'a donc pas de sens : la bonne unité de compte est le défaut.
-
-\begin{table}[htbp]\centering\small
-\caption{La 4G de ZEOP, île entière, analysée avec cinq tailles de mailles (réglages par défaut).}
-\begin{tabular}{@{}rrrrr@{}}
-\toprule
-Mailles & Nombre & Signalées ($\geq 0{,}9$) & Surface signalée & Défauts sur l'île \\
-\midrule
-250~m & 46\,408 & 169 & 9~km² & 111 \\
-350~m & 23\,702 & 151 & 16~km² & 111 \\
-500~m & 11\,641 & 153 & 33~km² & 110 \\
-750~m & 5\,186 & 132 & 64~km² & 110 \\
-1\,000~m & 2\,933 & 122 & 106~km² & 110 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-Sur une ville comme Paris, l'écart est plus fort, jusqu'à doubler. Les anomalies y sont surtout du morcellement : ce n'est pas un défaut précis qui tombe dans une maille, mais toute la ville qui découpe la couverture en confettis, puisque la simulation tient compte des immeubles. Dans une grande maille, tout est morcelé et peu de mailles ressortent ; dans une petite, l'écart entre deux quartiers suffit à passer le seuil.

@@ -8,8 +8,10 @@ la méthode :
 E1  Les longues frontières droites sont-elles vraiment anormales, ou juste
     la queue d'une distribution naturelle ?
 E2  Les quatre types de défauts fabriqués sont-ils détectés et bien typés ?
+E3  Le classement est-il stable (graine aléatoire, sous-échantillonnage) ?
 E4  Quelle taille de maille capture le mieux les objets d'anomalie ?
 E5  Les trois détecteurs disent-ils la même chose ?
+E6  Quel critère apporte quoi (on en retire un à la fois) ?
 
 Les résultats sont écrits dans un JSON et les figures en PDF (pour le
 dossier LaTeX) et en PNG (pour le site).
@@ -27,7 +29,7 @@ import shapely
 from scipy.stats import spearmanr
 
 from . import controle as ctrl
-from .descripteurs import calculer_descripteurs
+from .descripteurs import DESCRIPTEURS, calculer_descripteurs
 from .lecture import lire_couverture
 from .maillage import Maillage
 from .objets import Objets
@@ -71,6 +73,10 @@ def _sauver(fig, dossier: Path, nom: str):
     fig.savefig(dossier / f"{nom}.pdf")
     fig.savefig(dossier / f"{nom}.png", dpi=220)
 
+
+def jaccard(a, b):
+    a, b = set(a), set(b)
+    return len(a & b) / max(len(a | b), 1)
 
 
 def preparer(chemin, pas=500.0):
@@ -164,6 +170,28 @@ def e2_injection(L, g, m, R, S, binaire, ign, graines=(7, 11, 23)):
     return agr, garde
 
 
+def e3_stabilite(R, S, ign):
+    sel = np.flatnonzero(R.a_scorer)
+    k = max(10, int(0.01 * len(sel)))
+    ref = S.classement()[:k]
+    graines = []
+    for gr in range(1, 11):
+        S2 = scorer(R.X, R.a_scorer, graine=gr, ignorer=ign)
+        graines.append(jaccard(ref, S2.classement()[:k]))
+    rng = np.random.default_rng(0)
+    boot_j, boot_r = [], []
+    for _ in range(10):
+        garde = np.zeros(len(R.a_scorer), dtype=bool)
+        garde[rng.choice(sel, int(0.8 * len(sel)), replace=False)] = True
+        S2 = scorer(R.X, garde, ignorer=ign)
+        commun = np.flatnonzero(garde)
+        boot_r.append(spearmanr(S.ordre[commun], S2.ordre[commun]).statistic)
+        top_ref = [i for i in S.classement() if garde[i]][:k]
+        top_b = [i for i in S2.classement() if garde[i]][:k]
+        boot_j.append(jaccard(top_ref, top_b))
+    return {"top_k": k, "jaccard_graines": [float(x) for x in graines], "jaccard_bootstrap": [float(x) for x in boot_j], "spearman_bootstrap": [float(x) for x in boot_r]}
+
+
 def e4_maillage(L, g, binaire, ign, O_ref, plt, dossier, pas=(250, 350, 500, 700, 1000, 1500)):
     """Taille de maille : combien des 50 objets les plus rares tombent dans
     une maille signalée (score >= 0,9), et quelle part de la zone est signalée.
@@ -225,6 +253,28 @@ def e5_accord(S, R, plt, dossier):
     return {"spearman": rho.tolist(), "recouvrement_top5": paires, "consensus_anomalies": cons}
 
 
+def e6_ablation(R2, poses, R, S, ign):
+    """On retire un critère à la fois et on regarde le rang médian des
+    défauts injectés, et le recouvrement du top 1 % avec la version complète."""
+    pos = {int(c): i for i, c in enumerate(R2.ids)}
+    k = max(10, int(0.01 * R.a_scorer.sum()))
+    ref_top = S.classement()[:k]
+    lignes = []
+    for crit in [None] + [d for d in DESCRIPTEURS if d not in ign]:
+        ig = tuple(ign) + ((crit,) if crit else ())
+        S2 = scorer(R2.X, R2.a_scorer, ignorer=ig)
+        ordre = S2.classement()
+        rang = np.empty(len(ordre))
+        rang[ordre] = np.arange(len(ordre)) / (len(ordre) - 1)
+        par = {}
+        for defaut in ctrl.DEFAUTS:
+            cells = [pos[c] for c, t in poses if t == defaut]
+            par[defaut] = float(np.median(rang[cells]) * 100)
+        Sref = scorer(R.X, R.a_scorer, ignorer=ig)
+        lignes.append({"retire": crit or "aucun", "rang_median_pct": par, "jaccard_top1": jaccard(ref_top, Sref.classement()[:k])})
+    return lignes
+
+
 def e7_figure_injection(agr, plt, dossier):
     fig, ax = plt.subplots(figsize=(6.2, 2.7))
     noms = list(agr)
@@ -241,6 +291,40 @@ def e7_figure_injection(agr, plt, dossier):
     ax.legend(loc="lower left", fontsize=7, ncol=3, bbox_to_anchor=(0, 1.0))
     _sauver(fig, dossier, "e2_injection")
     plt.close(fig)
+
+
+def e7_croise(chemin, references, plt, dossier):
+    """Chaque objet d'anomalie se retrouve-t-il chez les autres opérateurs
+    (même géographie, autre chaîne de calcul) ou au trimestre précédent
+    (même opérateur, autre date) ?"""
+    from .comparaison import comparer
+    from .pipeline import Parametres, analyser
+
+    an = analyser(lire_couverture(chemin), None, Parametres())
+    sortie = []
+    for ref in references:
+        jr = lire_couverture(ref)
+        c = comparer(an, jr)
+        sortie.append({"fichier": Path(ref).name, "attributs": jr.attributs, "par_type": c["par_type"]})
+        del jr
+    if sortie:
+        types = ["Discontinuité rectiligne", "Zone isolée", "Bande fine", "Transition brutale"]
+        fig, ax = plt.subplots(figsize=(6.2, 2.8))
+        x = np.arange(len(types))
+        w = 0.8 / len(sortie)
+        for j, r in enumerate(sortie):
+            v = [100 * r["par_type"].get(t, {}).get("retrouves", 0) / max(r["par_type"].get(t, {}).get("objets", 0), 1) for t in types]
+            a = r["attributs"]
+            lib = f"{a.get('operateur_commercial', '?')} {a.get('date', '')[:7]}"
+            b = ax.bar(x + (j - (len(sortie) - 1) / 2) * w, v, w * 0.92, color=C[j % 4], label=lib)
+            ax.bar_label(b, labels=[f"{int(round(t))}" for t in v], fontsize=7, padding=1, color=ENCRE)
+        ax.set_xticks(x, ["rectiligne", "zone isolée", "bande fine", "transition brutale"], fontsize=8)
+        ax.set_ylabel("% des objets ZEOP retrouvés")
+        ax.set_ylim(0, 110)
+        ax.legend(loc="lower left", fontsize=7, ncol=len(sortie), bbox_to_anchor=(0, 1.0))
+        _sauver(fig, dossier, "e7_croise")
+        plt.close(fig)
+    return sortie
 
 
 def e8_exemples(chemin, dossier):
@@ -270,6 +354,7 @@ def main():
     ap.add_argument("fichier")
     ap.add_argument("--sortie", default="resultats")
     ap.add_argument("--figures", default=None)
+    ap.add_argument("--references", nargs="*", default=[], help="autres opérateurs ou trimestres à comparer")
     a = ap.parse_args()
     sortie = Path(a.sortie)
     sortie.mkdir(parents=True, exist_ok=True)
@@ -285,22 +370,28 @@ def main():
     print("E1 queue des frontières droites")
     res["e1"] = e1_queue(R, g, plt, dossier)
     print("E2 injection")
-    agr, _ = e2_injection(L, g, m, R, S, jeu.binaire, ign)
+    agr, (L2, R2, poses) = e2_injection(L, g, m, R, S, jeu.binaire, ign)
     res["e2"] = agr
     e7_figure_injection(agr, plt, dossier)
+    print("E3 stabilité")
+    res["e3"] = e3_stabilite(R, S, ign)
     print("E5 accord des détecteurs")
     res["e5"] = e5_accord(S, R, plt, dossier)
+    print("E6 ablation")
+    res["e6"] = e6_ablation(R2, poses, R, S, ign)
     print("E4 taille de maille")
     res["e4"] = e4_maillage(L, g, jeu.binaire, ign, O, plt, dossier)
     res["objets_resume"] = O.resume()
+    print("E7 comparaisons croisées")
     del L, R, S, O
+    res["e7"] = e7_croise(a.fichier, a.references, plt, dossier)
     print("E8 exemples réels")
     res["e8"] = e8_exemples(a.fichier, dossier)
     res["objets"] = res.get("objets_resume")
     res["contexte"] = list(CONTEXTE)
     res["duree_totale_s"] = round(time.time() - t0, 1)
     (sortie / f"experiences_{Path(a.fichier).stem}.json").write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps({k: v for k, v in res.items() if k in ("e1", "e2")}, indent=1, ensure_ascii=False)[:3000])
+    print(json.dumps({k: v for k, v in res.items() if k in ("e1", "e2", "e3")}, indent=1, ensure_ascii=False)[:3000])
 
 
 if __name__ == "__main__":

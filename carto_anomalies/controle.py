@@ -84,7 +84,7 @@ def injecter(L, grille, maillage, R, S, par_type: int = 10, graine: int = 7):
                 z[z <= 3] = 1
             elif defaut == "Coupure":
                 # La coupure doit dépasser le seuil de longueur des frontières
-                # droites (1 km par défaut) : on trace un rectangle 20 % plus
+                # droites (500 m par défaut) : on trace un rectangle 20 % plus
                 # long que ce seuil, centré sur la maille.
                 from .descripteurs import SEUILS_DEFAUT
 

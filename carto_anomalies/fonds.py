@@ -80,16 +80,33 @@ def couches_datees(force: bool = False) -> list[dict]:
         return couches
 
 
+# Selon l'Arcep, une carte datée de la fin d'un trimestre décrit un réseau
+# simulé à partir de données recueillies plus tôt : environ deux semestres
+# avant la date affichée. On cherche donc la photo trois semestres avant la
+# date de la carte (« S-3 »), pour voir le terrain tel qu'il était quand les
+# données ont été produites. Une seule constante à changer si besoin.
+DECALAGE_MOIS = 18
+
+
+def annee_reference(date: str | None) -> int | None:
+    """Année de la photo à chercher : date de la carte moins DECALAGE_MOIS."""
+    m = re.match(r"(\d{4})-(\d{2})", date or "") or re.match(r"(\d{4})", date or "")
+    if not m:
+        return None
+    an, mois = int(m.group(1)), int(m.group(2)) if m.lastindex and m.lastindex >= 2 else 12
+    total = an * 12 + (mois - 1) - DECALAGE_MOIS
+    return total // 12
+
+
 def millesime(date: str | None, lon: float, lat: float) -> dict:
     """Couche photo la plus proche de la date de la carte, à cet endroit.
 
     Renvoie {"id", "annee", "format"} ; annee vaut None pour la photo la plus
     récente (quand aucune couche datée ne convient)."""
     defaut = {"id": PAR_DEFAUT, "annee": None, "format": "image/jpeg"}
-    m = re.match(r"(\d{4})", date or "")
-    if not m:
+    an = annee_reference(date)
+    if an is None:
         return defaut
-    an = int(m.group(1))
     ici = [c for c in couches_datees() if c["emprise"][0] <= lon <= c["emprise"][2] and c["emprise"][1] <= lat <= c["emprise"][3]]
     if not ici:
         return defaut

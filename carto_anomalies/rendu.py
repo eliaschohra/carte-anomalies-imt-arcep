@@ -105,7 +105,33 @@ def image_mercator(L: np.ndarray, grille: Grille, crs, cote_max: int = 4096):
     return png(coloriser(sortie)), coins
 
 
-def tuile(L: np.ndarray, grille: Grille, depuis_merc: Transformer, z: int, x: int, y: int, taille: int = 256, masque: int = 15) -> bytes | None:
+def caler_sur_source(X: np.ndarray, Y: np.ndarray, depuis_merc: Transformer, g: dict):
+    """Ramène chaque point (Web Mercator) au centre du pixel d'origine qui le
+    contient, puis le passe dans le système de la carte.
+
+    Notre grille de calcul fait 10 m et reste droite dans le système de la
+    carte. Le pixel de l'opérateur, lui, peut être plus gros et posé sur une
+    autre grille (en métropole : environ 2 secondes d'arc en longitude et en
+    latitude, soit à peu près 43 x 62 m). Recopié sur nos 10 m, il devient un
+    escalier irrégulier : de près, on voyait des « pixels » de toutes les
+    tailles. En allant lire la couleur au centre de chaque pixel d'origine,
+    chacun redevient un rectangle net, tous de la même taille."""
+    if g.get("systeme") == "geo":
+        R = 6378137.0
+        lon = np.degrees(X / R) * 3600.0
+        lat = np.degrees(2.0 * np.arctan(np.exp(Y / R)) - np.pi / 2) * 3600.0
+        lon = g["x0"] + (np.floor((lon - g["x0"]) / g["pas_x"]) + 0.5) * g["pas_x"]
+        lat = g["y0"] + (np.floor((lat - g["y0"]) / g["pas_y"]) + 0.5) * g["pas_y"]
+        X = np.radians(lon / 3600.0) * R
+        Y = R * np.log(np.tan(np.pi / 4 + np.radians(lat / 3600.0) / 2))
+        return depuis_merc.transform(X, Y)
+    sx, sy = depuis_merc.transform(X, Y)
+    sx = g["x0"] + (np.floor((np.asarray(sx) - g["x0"]) / g["pas_x"]) + 0.5) * g["pas_x"]
+    sy = g["y0"] + (np.floor((np.asarray(sy) - g["y0"]) / g["pas_y"]) + 0.5) * g["pas_y"]
+    return sx, sy
+
+
+def tuile(L: np.ndarray, grille: Grille, depuis_merc: Transformer, z: int, x: int, y: int, taille: int = 256, masque: int = 15, source: dict | None = None) -> bytes | None:
     """Tuile XYZ (Web Mercator) de la couverture, au plus proche voisin.
 
     Au lieu d'une seule grande image reprojetée, forcément sous-échantillonnée
@@ -120,7 +146,10 @@ def tuile(L: np.ndarray, grille: Grille, depuis_merc: Transformer, z: int, x: in
     my1 = np.pi * R - y * cote
     t = (np.arange(taille) + 0.5) * cote / taille
     X, Y = np.meshgrid(mx0 + t, my1 - t)
-    sx, sy = depuis_merc.transform(X.ravel(), Y.ravel())
+    if source:
+        sx, sy = caler_sur_source(X.ravel(), Y.ravel(), depuis_merc, source)
+    else:
+        sx, sy = depuis_merc.transform(X.ravel(), Y.ravel())
     c = np.floor((np.asarray(sx) - grille.x0) / grille.res).astype(np.int64)
     r = np.floor((grille.y1 - np.asarray(sy)) / grille.res).astype(np.int64)
     ok = (c >= 0) & (c < grille.W) & (r >= 0) & (r < grille.H)

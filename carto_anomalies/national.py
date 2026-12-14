@@ -52,7 +52,7 @@ import shapely
 from scipy import ndimage
 
 from .descripteurs import ResultatDescripteurs, calculer_descripteurs
-from .lecture import NIVEAUX, JeuCouverture, estimer_pixel_source, infos_fichier, resolution_calcul
+from .lecture import NIVEAUX, JeuCouverture, cote_source_m, estimer_grille_source, estimer_pixel_source, infos_fichier, resolution_calcul
 from .maillage import PAS_DEFAUT, Maillage
 from .objets import Objets
 from .pipeline import Analyse, Parametres
@@ -87,11 +87,40 @@ def seuils_propres(seuils: dict | None) -> dict:
     return {k: float(v) for k, v in (seuils or {}).items() if k in SEUILS_DEFAUT and float(v) != float(SEUILS_DEFAUT[k])}
 
 
-def cle_variante(pas: float, seuils: dict | None = None) -> str:
+# Version des critères. Passée à 2 le 15 novembre 2026 : la largeur d'une
+# bande fine se compte désormais en pixels de la carte d'origine (environ
+# 43 x 62 m en métropole) et non plus en pixels de calcul de 10 m, ce qui
+# empêchait toute bande d'exister en métropole. Une France calculée avant
+# reste ouvrable, mais l'outil propose de la recalculer.
+# Passée à 3 le 30 novembre 2026 : frontières droites légèrement inclinées
+# recollées (la grille d'origine de la métropole est tournée en Lambert-93) et
+# seuil par défaut des frontières droites ramené de 1 km à 500 m.
+VERSION_CRITERES = 3
+
+# Seuils par défaut en vigueur pour chaque version des critères : une France
+# calculée avant garde le sens de ses réglages (voir app.variante_pour).
+_DEFAUTS_V2 = {
+    "rect_longueur_m": 1000.0, "isole_surface_min_m2": 400.0, "isole_ecart": 2, "bande_longueur_m": 150.0, "bande_largeur_px": 2,
+    "bande_part": 0.7, "isole_part": 0.8, "rupture_longueur_m": 100.0, "morcel_min": 4, "voisinage_z": 3.0,
+}
+DEFAUTS_PAR_VERSION = {0: _DEFAUTS_V2, 1: _DEFAUTS_V2, 2: _DEFAUTS_V2}
+
+
+def version_de_cle(cle: str | None) -> int:
+    """Version des critères d'une variante d'après sa clé (0 : sans suffixe)."""
+    import re
+
+    m = re.search(r"-b(\d+)$", cle or "")
+    return int(m[1]) if m else 0
+
+
+def cle_variante(pas: float, seuils: dict | None = None, ancienne: bool = False) -> str:
     cle = f"p{float(pas):g}"
     s = seuils_propres(seuils)
     if s:
         cle += "-s" + hashlib.sha1(json.dumps(s, sort_keys=True).encode()).hexdigest()[:6]
+    if not ancienne:
+        cle += f"-b{VERSION_CRITERES}"
     return cle
 
 
@@ -276,6 +305,8 @@ def decouper(gpkg: Path, travail: Path, tuile=TUILE_M, marge=MARGE_M, journal=pr
     premiere = pyogrio.read_dataframe(gpkg, max_features=1)
     parts0 = shapely.get_parts(np.asarray(premiere.geometry.values))
     pixel = estimer_pixel_source(parts0[shapely.get_type_id(parts0) == 3])
+    if pixel and pixel.get("escalier"):
+        pixel["grille"] = estimer_grille_source(parts0[shapely.get_type_id(parts0) == 3], info["crs"])
     res = resolution_calcul(pixel)
     d = Decoupage.pour(info["emprise"], res, tuile, marge)
     if pixel and pixel.get("escalier"):
@@ -365,6 +396,70 @@ def lire_seau(travail: Path, i: int, j: int):
     return np.concatenate(geoms), np.concatenate(niveaux)
 
 
+_grilles_en_cours: dict = {}
+_verrou_grilles = threading.Lock()
+
+
+def _calculer_grille_globale(travail: Path, crs) -> dict | None:
+    """Grille du pixel d'origine pour toute la carte nationale, retrouvée sur
+    quelques tuiles réparties sur le territoire : plus les points sont
+    éloignés, plus le pas est exact (un dix-millième d'erreur décalerait la
+    grille de plusieurs pixels d'un bout à l'autre de la France)."""
+    liste = tuiles_non_vides(travail)
+    if not liste:
+        return None
+    # Tuiles moyennes plutôt que les plus lourdes : on n'a besoin que de
+    # quelques centaines de morceaux par tuile.
+    choix = [liste[k] for k in np.linspace(0, len(liste) - 1, min(10, len(liste))).astype(int)]
+    morceaux = []
+    for i, j in choix:
+        try:
+            parts, _ = lire_seau(travail, i, j)
+        except Exception:
+            continue
+        if len(parts):
+            morceaux.append(parts[np.linspace(0, len(parts) - 1, min(400, len(parts))).astype(int)])
+        time.sleep(0.05)  # laisse respirer le site pendant ce calcul de fond
+    if not morceaux:
+        return None
+    from .lecture import grille_affichage
+
+    g = estimer_grille_source(np.concatenate(morceaux), crs, n_max=4000)
+    return grille_affichage({"grille": g}, 10.0) if g else None
+
+
+def grille_source_nationale(travail: Path, crs) -> dict | None:
+    """Grille d'affichage d'une carte nationale, ou None tant qu'elle n'est
+    pas connue. Ne bloque jamais une requête : le premier appel lance le
+    calcul en arrière-plan (quelques secondes, une fois pour toutes,
+    gardé dans grille_source.json) et la carte s'affiche sans calage d'ici
+    là."""
+    travail = Path(travail)
+    f = travail / "grille_source.json"
+    try:
+        return json.loads(f.read_text()).get("grille")
+    except (OSError, ValueError, AttributeError):
+        pass
+    with _verrou_grilles:
+        if str(travail) in _grilles_en_cours:
+            return None
+        _grilles_en_cours[str(travail)] = True
+
+    def calcul():
+        try:
+            g = _calculer_grille_globale(travail, crs)
+            f.write_text(json.dumps({"grille": g}))
+        except Exception as e:  # jamais bloquant : on dessine sans calage
+            print(f"Grille du pixel d'origine introuvable pour {travail.name} : {e}", flush=True)
+            try:
+                f.write_text(json.dumps({"grille": None, "erreur": str(e)}))
+            except OSError:
+                pass
+
+    threading.Thread(target=calcul, daemon=True, name="grille-source").start()
+    return None
+
+
 def jeu_region(gpkg: Path, travail: Path, bbox) -> JeuCouverture:
     """Polygones d'une région d'une carte nationale déjà découpée, sans
     relire le fichier. Chaque tuile ne fournit que son cœur (découpé au
@@ -391,7 +486,13 @@ def jeu_region(gpkg: Path, travail: Path, bbox) -> JeuCouverture:
             nivs.append(niv[idx[garder]])
     parts = np.concatenate(geoms) if geoms else np.empty(0, dtype=object)
     niveau = np.concatenate(nivs) if nivs else np.empty(0, dtype=np.uint8)
-    return JeuCouverture(Path(gpkg), CRS.from_wkt(meta["crs"]), parts, niveau, meta["binaire"], meta["res"], meta["attributs"], shapely.STRtree(parts), meta.get("pixel_source"))
+    pixel = dict(meta.get("pixel_source") or {}) or None
+    if pixel and pixel.get("escalier"):
+        try:
+            pixel["grille"] = json.loads((Path(travail) / "grille_source.json").read_text()).get("grille")
+        except (OSError, ValueError, AttributeError):
+            pixel["grille"] = estimer_grille_source(parts, CRS.from_wkt(meta["crs"]))
+    return JeuCouverture(Path(gpkg), CRS.from_wkt(meta["crs"]), parts, niveau, meta["binaire"], meta["res"], meta["attributs"], shapely.STRtree(parts), pixel)
 
 
 def tuiles_non_vides(travail: Path):
@@ -420,6 +521,19 @@ class CouvertureNationale:
         self._cache = {}
         self._verrou = threading.Lock()
         self._fils = threading.local()
+        pixel = meta.get("pixel_source") or {}
+        self.par_tuile = bool(pixel.get("escalier")) and (pixel.get("angle", 0.0) != 0.0 or (pixel.get("grille") or {}).get("systeme") == "geo")
+        self._grilles = None
+
+    def _source(self):
+        if not self.par_tuile:
+            return None
+        if self._grilles is None:
+            g = grille_source_nationale(self.travail, self.crs)
+            if g is None:
+                return None  # en cours de calcul : on réessaiera au prochain affichage
+            self._grilles = g
+        return self._grilles
 
     @staticmethod
     def disponible(travail: Path) -> bool:
@@ -475,7 +589,7 @@ class CouvertureNationale:
                 r = self._raster(f"{i}_{j}")
                 if r is None:
                     continue
-                png = tuile(r[0], r[1], merc, z, x, y, masque=masque)
+                png = tuile(r[0], r[1], merc, z, x, y, masque=masque, source=self._source())
                 if png is None:
                     continue
                 im = Image.open(io.BytesIO(png)).convert("RGBA")
@@ -616,7 +730,7 @@ def calculer_tuiles(travail: Path, meta: dict, pas=PAS_DEFAUT, journal=print, se
             suivi.ajouter("tuiles", time.time() - t, variante=True)
             continue
         m = Maillage.couvrant(g.emprise, pas, origine)
-        R = calculer_descripteurs(L, g, m, meta["binaire"], seuils=seuils)
+        R = calculer_descripteurs(L, g, m, meta["binaire"], seuils=seuils, cote_source=cote_source_m(meta.get("pixel_source")))
         O = Objets(L, R, g, m, meta["binaire"])
         # On garde les mailles dont le centre est dans le cœur de la tuile :
         # chaque maille de la carte appartient ainsi à une seule tuile, et
@@ -753,6 +867,14 @@ class AnalyseNationale(Analyse):
                 cache.pop(next(iter(cache)))
         return t
 
+    def _source(self):
+        p = getattr(self.jeu, "pixel_source", None) or {}
+        if not p.get("escalier") or (p.get("angle", 0.0) == 0.0 and (p.get("grille") or {}).get("systeme") != "geo"):
+            return None
+        if self.__dict__.get("_grilles_source") is None:
+            self.__dict__["_grilles_source"] = grille_source_nationale(Path(self.travail), self.jeu.crs)
+        return self.__dict__["_grilles_source"]
+
     def _cle_tuile(self, i: int) -> str:
         a, b = self.tuile_de[i]
         return f"{int(a)}_{int(b)}"
@@ -768,6 +890,7 @@ class AnalyseNationale(Analyse):
         etat = super().__getstate__()
         etat.pop("_cache_tuiles", None)
         etat.pop("_verrou_tuiles", None)
+        etat.pop("_grilles_source", None)
         return etat
 
     # -- rendus --------------------------------------------------------------
@@ -819,7 +942,7 @@ class AnalyseNationale(Analyse):
                 t = self.tuile_donnees(cle)
                 if t is None:
                     continue
-                png = tuile(t["L_coeur"], t["grille"], f.merc, z, x, y, masque=masque)
+                png = tuile(t["L_coeur"], t["grille"], f.merc, z, x, y, masque=masque, source=self._source())
                 if png is None:
                     continue
                 im = Image.open(io.BytesIO(png)).convert("RGBA")
@@ -1003,6 +1126,7 @@ def main():
     ap.add_argument("--tuile-km", type=float, default=TUILE_M / 1000)
     ap.add_argument("--pas", type=float, default=PAS_DEFAUT)
     ap.add_argument("--seuils", default="", help='seuils par type modifiés, en JSON, par exemple {"isole_ecart": 1}')
+    ap.add_argument("--preset", default="", help="préréglage proposé dont on prend les seuils : optimise, general ou artefacts")
     args = ap.parse_args()
 
     def journal(m):
@@ -1020,6 +1144,13 @@ def main():
     except (ValueError, OSError):
         pass
     seuils = json.loads(args.seuils) if args.seuils else None
+    if args.preset:
+        from .presets import par_id
+
+        p = par_id(args.preset)
+        if p is None:
+            ap.error("préréglage inconnu : optimise, general ou artefacts")
+        seuils = {**(p["seuils"] or {}), **(seuils or {})} or None
     calculer(Path(args.fichier), Path(args.sortie) if args.sortie else None, Path(args.travail) if args.travail else None, args.tuile_km * 1000, MARGE_M, args.pas, journal,
              seuils)
 
