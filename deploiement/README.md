@@ -8,7 +8,7 @@ L'installation elle-même est décrite dans le `README.md` à la racine du proje
 sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh [nom.de.domaine] [--sans-calcul] [--admin ID:MDP] [--sans-mot-de-passe]
 ```
 
-Le script installe Python, le serveur web Caddy et 7-Zip, copie le projet dans `/opt/carto/projet`, crée l'environnement Python dans `/opt/carto/venv`, règle l'accès équipe, télécharge les cartes de La Réunion sur data.arcep.fr, déclare le service `carto` et ouvre les ports 80 et 443 du pare-feu de la machine. Il peut être relancé à chaque mise à jour : les cartes, les analyses, les préréglages de l'équipe et les avis déjà présents sur le serveur sont gardés.
+Le script installe Python, le serveur web Caddy et 7-Zip, copie le projet dans `/opt/carto/projet`, crée l'environnement Python dans `/opt/carto/venv`, télécharge les cartes de La Réunion sur data.arcep.fr, déclare le service `carto` et ouvre les ports 80 et 443 du pare-feu de la machine. Il peut être relancé à chaque mise à jour : les cartes, les analyses, les préréglages de l'équipe et les avis déjà présents sur le serveur sont gardés.
 
 Sans `--sans-calcul`, il lance ensuite le calcul complet en arrière-plan (service `carto-calcul`) : analyse de chaque carte de `donnees/` avec les réglages par défaut et avec chaque préréglage livré, bâti et relief de l'IGN, expériences de validation, dossier PDF et pages du site.
 
@@ -16,16 +16,16 @@ Les limites de l'outil s'adaptent à la mémoire de la machine. Avec 12 Go ou pl
 
 `telecharger_donnees.sh` liste les cartes téléchargées à l'installation. On peut y ajouter d'autres fichiers de data.arcep.fr, ou les importer depuis l'outil par leur lien.
 
-## L'accès équipe
+## Accès
 
-Tout le site est ouvert. L'identifiant et le mot de passe de l'équipe (voir le `README.md` à la racine) servent à créer, modifier ou supprimer un préréglage, à voir et retirer les avis, à lancer un calcul de la France entière et à piloter les calculs du serveur.
+Par défaut, le site n'a aucun mot de passe : toutes les fonctions sont ouvertes à tous (préréglages, avis, calculs de la France entière et du serveur). Si l'on veut un jour réserver ces actions à l'équipe :
 
 ```bash
-sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh --sans-calcul --admin IDENTIFIANT:MOTDEPASSE   # régler ou changer
-sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh --sans-calcul --sans-mot-de-passe              # retirer
+sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh --sans-calcul --admin IDENTIFIANT:MOTDEPASSE   # mettre un mot de passe
+sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh --sans-calcul --sans-mot-de-passe              # tout rouvrir
 ```
 
-Le serveur ne garde qu'un hachage du mot de passe, dans `/opt/carto/admin.env`, lisible par root seulement.
+Le serveur ne garde alors qu'un hachage du mot de passe, dans `/opt/carto/admin.env`, lisible par root seulement.
 
 ## Où sont les choses sur le serveur
 
@@ -85,13 +85,13 @@ sudo journalctl -u carto-national -f
 
 `--preset` prend les seuils d'un préréglage livré (`optimise`, `general` ou `artefacts`) ; sans lui, ce sont les seuils par défaut. `--seuils '{"isole_ecart": 1}'` change un seuil à la main.
 
-**Depuis l'outil.** À l'ouverture d'une carte nationale, le bloc « France entière » de l'onglet Analyse liste les tailles de mailles, avec pour chacune la durée du calcul et la mémoire nécessaire, et un bouton pour le lancer (équipe connectée). Le calcul tourne alors dans le service du site : une mise à jour ou un redémarrage l'interrompt, et « Reprendre » le relance où il s'était arrêté.
+**Depuis l'outil.** À l'ouverture d'une carte nationale, le bloc « France entière » de l'onglet Analyse liste les tailles de mailles, avec pour chacune la durée du calcul et la mémoire nécessaire, et un bouton pour le lancer. Le calcul tourne alors dans le service du site : une mise à jour ou un redémarrage l'interrompt, et « Reprendre » le relance où il s'était arrêté.
 
 `--pas` est la largeur des mailles en mètres. Pour la métropole, 1 000 m est conseillé : le pixel des cartes y mesure environ 42 sur 61 m, et une maille de 500 m n'en contiendrait qu'environ 85. Comptez de une à deux heures par carte et par jeu de seuils sur une machine à quatre cœurs, un peu plus pour la première (découpage et rasters). Le calcul lancé par `systemd-run` tourne à part du site, et s'il est interrompu, la même commande le reprend où il s'était arrêté. La mémoire nécessaire dépend de la taille des mailles : environ 1,1 Go à 1 000 m, 3,2 Go à 500 m. Le disque : quelques Go par carte, plus environ 1 Go par jeu de seuils.
 
 ## Arrêter un calcul
 
-Dans l'outil, le bouton « Arrêter ce calcul » interrompt un calcul en cours, et le bloc « Calculs sur le serveur » (équipe connectée) les montre tous. Si rien ne répond, `sudo systemctl restart carto` relance l'application en quelques secondes ; les analyses déjà terminées sont gardées sur le disque. Pour arrêter un calcul de la France lancé depuis un terminal :
+Dans l'outil, le bouton « Arrêter ce calcul » interrompt un calcul en cours, et le bloc « Calculs sur le serveur » les montre tous. Si rien ne répond, `sudo systemctl restart carto` relance l'application en quelques secondes ; les analyses déjà terminées sont gardées sur le disque. Pour arrêter un calcul de la France lancé depuis un terminal :
 
 ```bash
 sudo systemctl stop carto-france       # ou carto-national

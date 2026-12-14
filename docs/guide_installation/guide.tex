@@ -119,7 +119,7 @@ Le dossier \fichier{donnees/} est vide au départ, parce que les cartes sont tro
   \item Le rapport PDF des anomalies demande une distribution LaTeX avec \fichier{xelatex}. Sans elle, l'outil peut produire le rapport en LaTeX, à compiler par exemple sur Overleaf.
 \end{itemize}
 
-Sur un ordinateur, aucun mot de passe n'est demandé : toutes les fonctions sont ouvertes.
+Aucun mot de passe n'est demandé : toutes les fonctions sont ouvertes.
 
 \section{Installer l'outil sur un serveur}
 
@@ -167,11 +167,10 @@ ssh -i ma-cle.key ubuntu@<IP_DU_SERVEUR>
 \begin{commandes}
 sudo apt-get update && sudo apt-get install -y git
 git clone https://github.com/eliaschohra/carte-anomalies-imt-arcep.git
-sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh \
-     --admin admin:adminimt
+sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh
 \end{commandes}
 
-Le script fait tout, dans l'ordre : il installe Python, le serveur web Caddy et 7-Zip ; copie le projet dans \fichier{/opt/carto/projet} ; crée l'environnement Python ; règle l'accès équipe (section~\ref{sec:acces}) ; télécharge les cartes de La Réunion sur data.arcep.fr ; déclare l'outil comme un service qui démarre avec la machine et redémarre après une panne ; ouvre les ports 80 et 443 du pare-feu de la machine. À la fin, il affiche l'adresse du site.
+Le script fait tout, dans l'ordre : il installe Python, le serveur web Caddy et 7-Zip ; copie le projet dans \fichier{/opt/carto/projet} ; crée l'environnement Python ; télécharge les cartes de La Réunion sur data.arcep.fr ; déclare l'outil comme un service qui démarre avec la machine et redémarre après une panne ; ouvre les ports 80 et 443 du pare-feu de la machine. À la fin, il affiche l'adresse du site.
 
 Sans nom de domaine, l'adresse est de la forme \fichier{https://<ip-avec-des-tirets>.sslip.io} : ce service fait correspondre ce nom à l'adresse IP, ce qui suffit à Caddy pour obtenir un certificat HTTPS. Avec un nom de domaine qui pointe vers la machine, donnez-le au script :
 \begin{commandes}
@@ -180,18 +179,16 @@ sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh outil.exemple.fr
 
 Le site est en ligne tout de suite. Le script lance ensuite en arrière-plan le calcul complet des analyses, qui se suit avec \fichier{sudo journalctl -u carto-calcul -f} ; \fichier{Ctrl+C} quitte le suivi sans arrêter le calcul. Chaque carte y est préparée avec les réglages par défaut et avec chaque préréglage livré : choisir un préréglage ouvre la carte aussitôt.
 
-\section{L'accès équipe et le mot de passe}\label{sec:acces}
+\section{Accès : tout est ouvert}\label{sec:acces}
 
-Tout le site est en accès libre : l'outil, les pages du projet, le code et les rapports. N'importe qui peut ouvrir une carte, l'analyser, l'exporter et donner son avis sur une anomalie. Un identifiant et un mot de passe d'équipe servent seulement à créer, modifier ou supprimer un préréglage, à voir et retirer les avis des experts, à lancer un calcul de la France entière et à piloter les calculs du serveur. On se connecte par le bouton « Accès équipe », en haut à droite du site.
+Le site n'a aucun mot de passe. Tout le monde a accès à toutes les fonctions : ouvrir, analyser et exporter une carte, donner son avis sur une anomalie, lire et retirer les avis, télécharger le jeu d'entraînement, créer, modifier ou supprimer un préréglage, lancer ou arrêter un calcul de la France entière, voir et arrêter les calculs en cours sur le serveur. Rien ne se perd : un avis retiré ou un préréglage supprimé reste dans l'historique, sur le serveur.
 
-\begin{center}\sffamily L'accès de l'équipe et de l'Arcep : identifiant \fichier{admin}, mot de passe \fichier{adminimt}.\end{center}
-
-Le mot de passe se règle sur le serveur, à l'installation ou à n'importe quel moment :
+Si un jour l'adresse du site circule largement et que vous voulez réserver ces actions à l'équipe, le script sait régler un identifiant et un mot de passe :
 \begin{commandes}
 sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh \
      --sans-calcul --admin IDENTIFIANT:MOTDEPASSE
 \end{commandes}
-Pour en changer, on relance la même commande. Le mot de passe n'est écrit nulle part en clair sur le serveur : il n'en garde qu'un hachage, dans \fichier{/opt/carto/admin.env}, lisible par l'administrateur seulement. Une mise à jour sans \fichier{--admin} garde l'accès déjà réglé ; \fichier{--sans-mot-de-passe} le retire. Le dépôt étant public, nous conseillons de choisir un nouveau mot de passe dès que l'adresse du site circule au-delà de l'équipe et de l'Arcep.
+Un bouton « Accès équipe » apparaît alors en haut à droite du site. Le serveur ne garde qu'un hachage du mot de passe, dans \fichier{/opt/carto/admin.env}. Pour tout rouvrir, on remplace \fichier{--admin ...} par \fichier{--sans-mot-de-passe}.
 
 \section{Mettre à jour et surveiller}
 

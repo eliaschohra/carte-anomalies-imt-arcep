@@ -6,7 +6,7 @@ Dépôt : https://github.com/eliaschohra/carte-anomalies-imt-arcep
 
 Chaque trimestre, l'Arcep publie les cartes de couverture mobile simulées par les opérateurs. Certaines zones y ont des formes qu'aucune propagation radio ne produit : coupures parfaitement droites, petits trous isolés, bandes d'un pixel de large. Cet outil les repère sans exemple préalable. Il découpe la carte en mailles, mesure sept critères sur chacune, attribue un score entre 0 et 1 avec trois détecteurs non supervisés (ECOD, Isolation Forest et distance aux plus proches voisins), et explique chaque maille suspecte par des défauts mesurés et localisés au pixel près.
 
-Le guide d'installation au format PDF, `docs/guide_installation.pdf`, reprend les parties « Lancer l'outil sur un ordinateur », « Installer l'outil sur un serveur » et « L'accès équipe » de ce fichier.
+Le guide d'installation au format PDF, `docs/guide_installation.pdf`, reprend les parties « Lancer l'outil sur un ordinateur », « Installer l'outil sur un serveur » et « Accès » de ce fichier.
 
 ## Ce que fait l'outil
 
@@ -58,7 +58,7 @@ Le premier lancement crée un environnement Python dans le dossier `.venv` et in
 
 Le dossier `donnees/` est vide au départ. Dans l'outil, le bouton « Importer » accepte un fichier `.gpkg` ou `.7z`, ou le lien d'une carte sur https://data.arcep.fr/mobile/couvertures_theoriques/.
 
-Sur un ordinateur, aucun mot de passe n'est demandé : toutes les fonctions sont ouvertes.
+Aucun mot de passe n'est demandé : toutes les fonctions sont ouvertes.
 
 Si quelque chose bloque :
 
@@ -87,10 +87,10 @@ Puis, sur le serveur :
 ```bash
 sudo apt-get update && sudo apt-get install -y git
 git clone https://github.com/eliaschohra/carte-anomalies-imt-arcep.git
-sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh --admin admin:adminimt
+sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh
 ```
 
-Le script installe tout (Python, le serveur web Caddy avec son certificat HTTPS, l'environnement de l'outil), télécharge les cartes de La Réunion sur data.arcep.fr, règle l'accès équipe (voir plus bas), déclare l'outil comme un service qui redémarre de lui-même, et ouvre le pare-feu de la machine. Il affiche à la fin l'adresse du site. Sans nom de domaine, cette adresse est de la forme `https://<ip-avec-des-tirets>.sslip.io`. Avec un nom de domaine qui pointe vers la machine, donnez-le au script : `sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh outil.exemple.fr`.
+Le script installe tout (Python, le serveur web Caddy avec son certificat HTTPS, l'environnement de l'outil), télécharge les cartes de La Réunion sur data.arcep.fr, déclare l'outil comme un service qui redémarre de lui-même, et ouvre le pare-feu de la machine. Il affiche à la fin l'adresse du site. Sans nom de domaine, cette adresse est de la forme `https://<ip-avec-des-tirets>.sslip.io`. Avec un nom de domaine qui pointe vers la machine, donnez-le au script : `sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh outil.exemple.fr`.
 
 Le site est en ligne tout de suite. Le script lance ensuite, en arrière-plan, le calcul complet des analyses (de 20 à 40 minutes), que l'on suit avec `sudo journalctl -u carto-calcul -f`. Chaque carte y est préparée avec les réglages par défaut et avec chaque préréglage livré : choisir un préréglage ouvre la carte aussitôt.
 
@@ -105,38 +105,19 @@ icacls .\ma-cle.key /grant:r "$($env:USERNAME):(R)"
 
 Sous macOS ou Linux : `chmod 600 ma-cle.key`.
 
-## L'accès équipe et le mot de passe
+## Accès : tout est ouvert
 
-Tout le site est en accès libre : l'outil, les pages du projet, le code et les rapports. N'importe qui peut ouvrir une carte, l'analyser, l'exporter et donner son avis sur une anomalie.
+Le site n'a aucun mot de passe. Tout le monde a accès à toutes les fonctions : ouvrir, analyser et exporter une carte, donner son avis sur une anomalie, lire et retirer les avis (onglet Avis), télécharger le jeu d'entraînement, créer, modifier ou supprimer un préréglage, lancer ou arrêter un calcul de la France entière, voir et arrêter les calculs en cours sur le serveur.
 
-Un identifiant et un mot de passe d'équipe servent seulement aux actions qui changent ce que tout le monde voit, ou qui demandent beaucoup de calcul :
+Rien ne se perd pour autant : un avis retiré ou un préréglage supprimé reste dans l'historique (`/opt/carto/avis_anomalies.jsonl`, `/opt/carto/presets_seuils.json` et ses copies datées dans `presets_sauvegardes/`), et un préréglage livré peut toujours être repris dans sa version d'origine.
 
-- créer, modifier ou supprimer un préréglage ;
-- voir les avis des experts (onglet Avis), les retirer et télécharger le jeu d'entraînement ;
-- lancer ou arrêter un calcul de la France entière ;
-- voir et arrêter les calculs en cours sur le serveur.
-
-On se connecte par le bouton « Accès équipe », en haut à droite du site.
-
-**L'accès de l'équipe et de l'Arcep : identifiant `admin`, mot de passe `adminimt`.**
-
-Le mot de passe se règle sur le serveur, à l'installation ou à n'importe quel moment :
+Si un jour l'adresse du site circule largement et que vous voulez réserver ces actions à l'équipe, le script d'installation sait régler un identifiant et un mot de passe :
 
 ```bash
 sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh --sans-calcul --admin IDENTIFIANT:MOTDEPASSE
 ```
 
-Pour en changer, on relance la même commande avec le nouveau mot de passe. Le mot de passe n'est écrit nulle part en clair sur le serveur : il n'en garde qu'un hachage, dans `/opt/carto/admin.env`, lisible par l'administrateur seulement. Une mise à jour sans `--admin` garde l'accès déjà réglé.
-
-Comme ce dépôt est public, nous conseillons de choisir un nouveau mot de passe dès que l'adresse du site circule au-delà de l'équipe et de l'Arcep.
-
-Pour retirer l'accès équipe :
-
-```bash
-sudo bash carte-anomalies-imt-arcep/deploiement/installer.sh --sans-calcul --sans-mot-de-passe
-```
-
-Sur un serveur sans accès équipe, les préréglages ne peuvent plus être modifiés et les avis ne sont plus lisibles depuis le site (ils restent enregistrés dans `/opt/carto/avis_anomalies.jsonl`).
+Un bouton « Accès équipe » apparaît alors en haut à droite du site. Le serveur ne garde qu'un hachage du mot de passe, dans `/opt/carto/admin.env`. Pour tout rouvrir : `--sans-mot-de-passe` à la place de `--admin ...`.
 
 ## Mettre à jour
 
@@ -178,7 +159,7 @@ Dans le bloc « Réglages de détection », la liste « Préréglage » règle d
 - **Général (large)** : aucun tri, score de 0,75, à trier soi-même dans le tableur ;
 - **Défauts de fabrication (strict)** : seulement ce qui ressemble à une erreur de traitement (frontières droites d'au moins 1 km, le seuil demandé par l'Arcep, transitions de 150 m, bandes de 300 m), score de 0,95.
 
-L'équipe connectée peut ajuster un préréglage ou en créer un nouveau. On choisit un préréglage, on bouge les curseurs : l'outil liste ce qui a changé et propose « Enregistrer dans ce préréglage… », « Enregistrer comme nouveau… » ou « Annuler mes changements ». Rien n'est écrit sans un récapitulatif avant et après, et un clic sur « Confirmer ». Les garde-fous :
+On peut ajuster un préréglage ou en créer un nouveau. On choisit un préréglage, on bouge les curseurs : l'outil liste ce qui a changé et propose « Enregistrer dans ce préréglage… », « Enregistrer comme nouveau… » ou « Annuler mes changements ». Rien n'est écrit sans un récapitulatif avant et après, et un clic sur « Confirmer ». Les garde-fous :
 
 - chaque enregistrement garde la version précédente (« Versions précédentes », 20 au plus) ;
 - les trois préréglages livrés se modifient aussi, mais leur original reste dans `presets.py` et se recharge depuis « Versions précédentes » ;
@@ -196,7 +177,7 @@ L'onglet Score trace, pour chaque score entre 0,50 et 0,99, le nombre de mailles
 
 Dans le détail d'une maille, trois boutons (« Vraie anomalie », « Fausse alerte », « Je ne sais pas ») et un commentaire. Tout le monde peut donner son avis. Chaque avis est gardé avec tous les critères de la maille, les seuils, les poids et le score de signalement de l'analyse, dans `/opt/carto/avis_anomalies.jsonl`.
 
-L'onglet **Avis** (équipe connectée) liste tous les avis en cours, toutes cartes confondues, du plus récent au plus ancien : verdict, type, carte, maille, score, commentaire. On filtre par verdict, type ou carte ; « Voir » va à la maille si la carte est ouverte, « Ouvrir » ouvre la carte à cet endroit dans un nouvel onglet ; « Retirer » annule un avis sans rien effacer du fichier. En tête, les comptes par verdict et par type, avec la part de vraies anomalies parmi les avis tranchés, et ce qu'il manque pour un premier modèle supervisé (au moins 50 vraies anomalies et 50 fausses alertes). « Télécharger le jeu d'entraînement » donne le CSV : une ligne par maille, le verdict comme cible, les critères (valeur et centile), la composition de la couverture, les objets et les réglages.
+L'onglet **Avis** liste tous les avis en cours, toutes cartes confondues, du plus récent au plus ancien : verdict, type, carte, maille, score, commentaire. On filtre par verdict, type ou carte ; « Voir » va à la maille si la carte est ouverte, « Ouvrir » ouvre la carte à cet endroit dans un nouvel onglet ; « Retirer » annule un avis sans rien effacer du fichier. En tête, les comptes par verdict et par type, avec la part de vraies anomalies parmi les avis tranchés, et ce qu'il manque pour un premier modèle supervisé (au moins 50 vraies anomalies et 50 fausses alertes). « Télécharger le jeu d'entraînement » donne le CSV : une ligne par maille, le verdict comme cible, les critères (valeur et centile), la composition de la couverture, les objets et les réglages.
 
 ## Antennes des opérateurs
 
@@ -210,7 +191,7 @@ Dans l'onglet Analyse, le bloc replié « Antennes des opérateurs » affiche en
 - **Onglet Avis**, avec l'export du jeu d'entraînement.
 - **Préréglages prêts à l'ouverture.** Chaque carte est préparée avec chaque préréglage livré, et la France entière est calculée pour les quatre opérateurs en 4G, avec chaque préréglage.
 - **Boussole** sur la carte, pour remettre le nord en haut et la vue à plat.
-- **Accès simplifié.** Tout le site est ouvert ; le mot de passe ne sert plus qu'aux préréglages, aux avis et aux calculs du serveur.
+- **Plus aucun mot de passe.** Tout le site et toutes ses fonctions sont ouverts : préréglages, avis, calculs de la France entière et du serveur.
 - **Retirés de l'outil** : l'indice de pertinence de la carte (quadrillage gris) et la portée estimée des antennes.
 - **Installation** par `git clone`, et pare-feu de la machine ouvert quelle que soit l'image Ubuntu.
 

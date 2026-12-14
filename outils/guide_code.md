@@ -245,7 +245,7 @@ Les analyses de chaque carte du serveur sont préparées à l'avance, avec les s
 
 ::: code precalcul.seuils_prepares
 
-L'accès équipe ne ferme aucune page. L'identifiant et le mot de passe servent seulement aux actions de l'équipe : créer, modifier ou supprimer un préréglage, voir et retirer les avis, lancer un calcul de la France entière et piloter les calculs du serveur. Le serveur ne garde qu'un hachage du mot de passe.
+Par défaut, le site n'a aucun mot de passe : toutes les fonctions sont ouvertes. Un identifiant et un mot de passe facultatifs, réglés à l'installation, peuvent réserver à l'équipe les préréglages, la lecture des avis et les calculs de la France entière et du serveur ; le serveur n'en garde alors qu'un hachage.
 
 ::: code app.installer_acces
 

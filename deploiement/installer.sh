@@ -10,8 +10,8 @@
 # Options :
 #     nom.de.domaine            adresse du site (par défaut : <ip>.sslip.io)
 #     --sans-calcul             ne pas relancer le calcul complet des analyses
-#     --admin ID:MOTDEPASSE     régler l'accès équipe : préréglages, avis, calculs (voir README)
-#     --sans-mot-de-passe       retirer l'accès équipe
+#     --admin ID:MOTDEPASSE     facultatif : réserver préréglages, avis et calculs à un mot de passe
+#     --sans-mot-de-passe       retirer ce mot de passe (tout est ouvert, c'est le réglage par défaut)
 #
 # Le script peut être relancé autant de fois que nécessaire, par exemple pour
 # une mise à jour : les cartes et les analyses déjà présentes sont gardées.
@@ -21,7 +21,7 @@
 #     2. installe les paquets du système (Python, Caddy, 7-Zip) ;
 #     3. copie le projet dans /opt/carto/projet ;
 #     4. crée l'environnement Python ;
-#     5. règle l'accès équipe ;
+#     5. règle le mot de passe facultatif (aucun par défaut) ;
 #     6. télécharge les cartes de La Réunion sur data.arcep.fr ;
 #     7. déclare le service « carto » et le serveur web Caddy ;
 #     8. ouvre les ports 80 et 443 ;
@@ -121,15 +121,16 @@ echo "== Environnement Python"
 "$BASE/venv/bin/pip" install -q -r "$PROJET/requirements.txt" gunicorn
 
 # --- 5. Accès au site --------------------------------------------------------
-# Tout le site est ouvert. Avec --admin, un identifiant et un mot de passe
-# d'équipe donnent accès aux actions de l'équipe : préréglages, avis, calculs
-# de la France entière et du serveur. Le mot de passe n'est écrit nulle part
-# en clair : seul son hachage est gardé dans /opt/carto/admin.env, lisible par
-# root seulement. Sans --admin, l'accès déjà réglé est gardé.
+# Par défaut, aucun mot de passe : tout le site et toutes ses fonctions sont
+# ouverts. Avec --admin, un identifiant et un mot de passe réservent les
+# actions de l'équipe (préréglages, avis, calculs de la France entière et du
+# serveur). Le mot de passe n'est écrit nulle part en clair : seul son hachage
+# est gardé dans /opt/carto/admin.env, lisible par root seulement. Sans
+# option, le réglage déjà en place est gardé.
 
 if [ "$RETIRER_ACCES" -eq 1 ]; then
   rm -f "$BASE/admin.env"
-  echo "== Accès équipe retiré : les préréglages et les avis ne sont plus modifiables depuis le site"
+  echo "== Mot de passe retiré : toutes les fonctions du site sont ouvertes"
 fi
 if [ -n "$ADMIN" ]; then
   case "$ADMIN" in *:*) ;; *) echo "--admin attend IDENTIFIANT:MOTDEPASSE"; exit 1 ;; esac
@@ -139,7 +140,7 @@ from werkzeug.security import generate_password_hash
 with open(sys.argv[1], "w") as f:
     f.write(f"CARTO_ADMIN_USER='{os.environ['ADMIN_USER']}'\nCARTO_ADMIN_HASH='{generate_password_hash(os.environ['ADMIN_PASS'])}'\n")
 PY
-  echo "== Accès équipe réglé pour l'identifiant ${ADMIN%%:*}"
+  echo "== Mot de passe réglé pour l'identifiant ${ADMIN%%:*}"
 fi
 
 # --- 6. Cartes de La Réunion -------------------------------------------------

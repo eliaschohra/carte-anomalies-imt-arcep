@@ -14,10 +14,10 @@ Réglages par variables d'environnement :
   CARTO_SELECTION_MAX_KM2  surface maximale d'une sélection calculée en direct en public (600)
   CARTO_FICHIER_MAX_MO     taille maximale d'une carte analysée en entier en direct en public (12)
   CARTO_ARCEP              1 pour autoriser l'import direct depuis data.arcep.fr (1 par défaut)
-  CARTO_ADMIN_USER, CARTO_ADMIN_HASH   accès équipe : tout le site reste ouvert ; l'identifiant et le
-                           mot de passe servent aux actions de l'équipe (préréglages, avis, France
-                           entière, calculs du serveur). CARTO_ADMIN_HASH est un hachage werkzeug,
-                           jamais le mot de passe en clair
+  CARTO_ADMIN_USER, CARTO_ADMIN_HASH   facultatif. Sans eux, tout est ouvert, sans mot de passe.
+                           Avec eux, les actions de l'équipe (préréglages, lecture des avis, France
+                           entière, calculs du serveur) demandent cet identifiant et ce mot de passe.
+                           CARTO_ADMIN_HASH est un hachage werkzeug, jamais le mot de passe en clair
   CARTO_SECRET             clé de signature des sessions (générée et gardée sur le disque sinon)
 
 Les calculs lourds tournent dans un fil d'exécution séparé, un seul à la
@@ -264,12 +264,12 @@ def memoire_disponible() -> tuple[float | None, float | None]:
 
 
 def installer_acces(app: Flask, E) -> None:
-    """Accès équipe. Tout le site est ouvert (outil, pages, code, rapports) ;
-    l'identifiant et le mot de passe servent seulement aux actions de
-    l'équipe : créer, modifier ou supprimer un préréglage, voir et retirer
-    les avis, lancer un calcul de la France entière, piloter les calculs du
-    serveur. Le serveur ne garde qu'un hachage du mot de passe, dans un
-    fichier d'environnement lisible par root (voir deploiement/installer.sh)."""
+    """Accès au site. Par défaut, rien n'est fermé : toutes les fonctions
+    sont ouvertes à tous, sans mot de passe. Si l'on règle un identifiant et
+    un mot de passe (CARTO_ADMIN_USER et CARTO_ADMIN_HASH, voir
+    deploiement/installer.sh), les actions de l'équipe leur sont réservées :
+    préréglages, lecture et retrait des avis, calculs de la France entière
+    et du serveur. Le serveur ne garde alors qu'un hachage du mot de passe."""
     import hmac
     import secrets
 
@@ -567,8 +567,6 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
     def droit_lancer() -> tuple[bool, str]:
         if app.config.get("CARTO_ACCES_ACTIF"):
             return app.config["CARTO_CONNECTE"](), "Réservé à l'équipe : connectez-vous pour lancer un calcul de la France entière."
-        if E.public:
-            return False, "Sur ce serveur public, la France entière se calcule depuis le serveur (voir deploiement/README.md)."
         return True, ""
 
     def surface_nationale(f, vs, dec) -> tuple[float, bool]:
@@ -1740,8 +1738,8 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
     @app.get("/api/analyse/<aid>/avis")
     def avis_carte(aid):
         """Avis déjà donnés sur les mailles de cette analyse : {maille: verdict}.
-        Réservé à l'équipe, comme l'onglet « Avis » : un visiteur peut donner
-        son avis, mais pas lire celui des autres."""
+        Ouvert à tous, sauf si un mot de passe d'équipe est réglé : un
+        visiteur peut alors donner son avis, mais pas lire celui des autres."""
         if not droit_presets()[0]:
             return jsonify({})
         a = _a(aid)
@@ -1759,7 +1757,7 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
     def avis_liste():
         """Tous les avis en cours (le dernier sur chaque maille), du plus
         récent au plus ancien, avec des comptes pour l'onglet « Avis ».
-        Réservé à l'équipe connectée."""
+        Ouvert à tous, sauf si un mot de passe d'équipe est réglé."""
         from .pipeline import titre_carte
 
         ok, raison = droit_presets()
@@ -1790,7 +1788,7 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
 
     @app.post("/api/avis/retirer")
     def avis_retirer():
-        """Retire un avis (réservé à l'équipe). Rien n'est effacé du fichier :
+        """Retire un avis. Rien n'est effacé du fichier :
         on ajoute une ligne « efface », l'historique reste lisible."""
         ok, raison = droit_presets()
         if not ok:
@@ -1812,7 +1810,7 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
     @app.get("/api/avis.csv")
     def avis_export():
         """Tous les avis, une ligne par maille, une colonne par donnée : prêt
-        pour entraîner un modèle (verdict = la cible). Réservé à l'équipe."""
+        pour entraîner un modèle (verdict = la cible)."""
         import csv
 
         ok, raison = droit_presets()
@@ -1882,9 +1880,7 @@ def creer_app(dossiers=None, public=None, depot_max_mo=None) -> Flask:
             if app.config["CARTO_CONNECTE"]():
                 return True, ""
             return False, "Réservé à l'équipe : connectez-vous (identifiant et mot de passe) pour créer, modifier ou supprimer un préréglage."
-        if E.public:
-            return False, "Sur ce serveur, l'accès équipe n'est pas activé : les préréglages ne peuvent pas être modifiés (voir deploiement/README.md)."
-        return True, ""  # outil lancé sur son propre ordinateur
+        return True, ""  # aucun mot de passe réglé : tout est ouvert
 
     # Fichier : une liste d'entrées. Une entrée dont l'id est celui d'un
     # préréglage proposé (« optimise »…) est la version ajustée par l'équipe ;

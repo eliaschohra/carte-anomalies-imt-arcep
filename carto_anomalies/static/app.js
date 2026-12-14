@@ -684,7 +684,7 @@ function alerte(msg) {
 }
 
 /* ------------------------------------------- calculs sur le serveur -- */
-/* Réservé à l'équipe connectée : voir ce qui tourne sur le serveur, arrêter
+/* Voir ce qui tourne sur le serveur, arrêter
    un calcul trop long lancé par n'importe qui, et en dernier recours forcer
    le redémarrage de l'application. */
 if ($("#bloc-serveur") && !$("#bloc-serveur").dataset.invite) {
@@ -2243,8 +2243,8 @@ function renduTousAvis() {
   const L = tousAvis.liste, c = tousAvis.comptes || {};
   const n = L.length;
   $("#compte-avis").textContent = n ? String(n) : "";
-  // Lire les avis est réservé à l'équipe : un visiteur peut en donner, pas
-  // voir ceux des autres.
+  // Si un mot de passe d'équipe est réglé, un visiteur peut donner un avis
+  // mais pas lire ceux des autres. Sans mot de passe, tout est ouvert.
   const ferme = !!tousAvis.verrouille;
   $(".avis-actions").hidden = ferme;
   $(".filtres-avis").hidden = ferme;
